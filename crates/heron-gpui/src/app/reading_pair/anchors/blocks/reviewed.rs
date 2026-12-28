@@ -130,14 +130,16 @@ impl HeronApp {
         region.label = proposal.title;
         if let Some(mut link) = link {
             if let Some(target) = existing {
-                if file.links.iter().any(|l| {
-                    l.region_id.as_ref() == Some(&target.id)
-                        && l.role == link.role
-                        && l.code.path == link.code.path
-                        && l.code.start == link.code.start
-                        && l.code.end == link.code.end
-                        && l.code.hash == link.code.hash
-                }) {
+                if proposal.bindings.is_empty()
+                    && file.links.iter().any(|l| {
+                        l.region_id.as_ref() == Some(&target.id)
+                            && l.role == link.role
+                            && l.code.path == link.code.path
+                            && l.code.start == link.code.start
+                            && l.code.end == link.code.end
+                            && l.code.hash == link.code.hash
+                    })
+                {
                     return Err("已有这条关联，未重复创建。".into());
                 }
                 link.region_id = Some(target.id.clone());
@@ -145,10 +147,35 @@ impl HeronApp {
                 link.theory.heading = target.theory.heading.clone();
                 link.theory.quote = target.theory.start.clone();
                 link.note = format!("{}\n{}", region.label, region.summary);
-                self.start_block_change(commit::Action::Reviewed(None, &link), cx);
-            } else {
-                self.start_block_change(commit::Action::Reviewed(Some(&region), &link), cx);
             }
+            let mut bindings = Vec::new();
+            for (i, (child_area, code, symbol)) in proposal.bindings.into_iter().enumerate() {
+                let child_draft = Draft {
+                    start: Point {
+                        x: child_area.left,
+                        y: child_area.top,
+                    },
+                    end: Point {
+                        x: child_area.right,
+                        y: child_area.bottom,
+                    },
+                    parameter: true,
+                    dragging: false,
+                };
+                let color = ((usize::from(tone) + 1 + i) % PALETTE.len()) as u8;
+                let (mut child, pair) = child_draft.records(doc, code, color)?;
+                child.parent_id = link.region_id.clone();
+                child.label = symbol;
+                if let Some((_, provenance)) = region.summary.rsplit_once("\n\n") {
+                    child.summary =
+                        format!("{} → {}\n\n{}", child.label, pair.code.snippet, provenance);
+                }
+                bindings.push((child, pair));
+            }
+            self.start_block_change(
+                commit::Action::Reviewed(existing.is_none().then_some(&region), &link, bindings),
+                cx,
+            );
         } else {
             self.enqueue_paper_region(region, cx);
         }

@@ -192,6 +192,56 @@ impl PageText {
     /// Unlike a quote anchor these need not be consecutive in PDF stream order
     /// (e.g. two columns may be interleaved). Never fill gaps with outside text.
     pub fn lines_in_rect(&self, rect: NormalizedRect) -> Vec<TextMatch> {
+        self.visual_rows(rect)
+            .into_iter()
+            .filter_map(|indices| {
+                let text = self.text_indices(indices.iter().copied(), false);
+                if text.trim().is_empty() {
+                    return None;
+                }
+                let rects = indices.iter().map(|&i| self.runs[i].rect).collect();
+                Some(TextMatch { text, rects })
+            })
+            .collect()
+    }
+
+    /// Resolve byte spans on the same visual lines used for MCP citations.
+    /// A PDF ligature cannot be split into invented partial glyph bounds.
+    pub fn symbols_in_rect(
+        &self,
+        rect: NormalizedRect,
+        requests: &[(usize, std::ops::Range<usize>)],
+    ) -> Vec<Option<TextMatch>> {
+        let mut rows = Vec::new();
+        for indices in self.visual_rows(rect) {
+            let mut spans = Vec::new();
+            let text = self.render_indices(indices.into_iter(), false, |start, end, index| {
+                spans.push((start, end, self.runs[index].rect));
+            });
+            if !text.trim().is_empty() {
+                rows.push((text, spans));
+            }
+        }
+        requests
+            .iter()
+            .map(|(row, span)| {
+                let (text, runs) = rows.get(*row)?;
+                let quote = text.trim().get(span.clone())?;
+                let padding = text.len() - text.trim_start().len();
+                let first = span.start + padding;
+                let last = span.end + padding;
+                let i = runs.iter().position(|r| r.0 == first)?;
+                let j = runs.iter().position(|r| r.1 == last)?;
+                let rects = runs.get(i..=j)?.iter().map(|r| r.2).collect();
+                Some(TextMatch {
+                    text: quote.to_string(),
+                    rects,
+                })
+            })
+            .collect()
+    }
+
+    fn visual_rows(&self, rect: NormalizedRect) -> Vec<Vec<usize>> {
         let mut indices = self
             .runs
             .iter()
@@ -271,12 +321,7 @@ impl PageText {
             }) {
                 line.sort_by(|a, b| self.runs[*a].rect.x.total_cmp(&self.runs[*b].rect.x));
             }
-            let text = self.text_indices(line.iter().copied(), false);
-            if text.trim().is_empty() {
-                continue;
-            }
-            let rects = line.iter().map(|&i| self.runs[i].rect).collect();
-            rows.push(TextMatch { text, rects });
+            rows.push(line.to_vec());
         }
         rows
     }
@@ -286,6 +331,15 @@ impl PageText {
     }
 
     fn text_indices(&self, range: impl Iterator<Item = usize>, detect_breaks: bool) -> String {
+        self.render_indices(range, detect_breaks, |_, _, _| {})
+    }
+
+    fn render_indices(
+        &self,
+        range: impl Iterator<Item = usize>,
+        detect_breaks: bool,
+        mut record: impl FnMut(usize, usize, usize),
+    ) -> String {
         let mut output = String::new();
         let mut previous: Option<usize> = None;
         let mut pending_space = false;
@@ -339,6 +393,7 @@ impl PageText {
                 }
             }
             pending_space = false;
+            record(output.len(), output.len() + run.text.len(), index);
             output.push_str(&run.text);
             previous = Some(index);
         }
@@ -701,5 +756,30 @@ mod tests {
             normalize_ligatures("\u{FB00}\u{FB01}\u{FB02}\u{FB03}\u{FB04}\u{FB05}\u{FB06}"),
             "fffiflffifflstst"
         );
+    }
+
+    #[test]
+    fn numbered_review_resolves_exact_glyphs_not_spaces_or_partial_ligatures() {
+        let page = PageText::new(vec![
+            run_with_width("α", 0.1, 0.1, 0.01),
+            run_with_width("ij", 0.11, 0.1, 0.02),
+            run_with_width("β", 0.2, 0.1, 0.01),
+        ]);
+        let area = NormalizedRect {
+            x: 0.,
+            y: 0.,
+            width: 1.,
+            height: 1.,
+        };
+        let text = &page.lines_in_rect(area)[0].text;
+        let begin = text.find('β').unwrap();
+        let spans = page.symbols_in_rect(
+            area,
+            &[(0, 0..4), (0, begin..begin + 2), (0, 0..3), (1, 0..1)],
+        );
+        assert_eq!(spans[0].as_ref().unwrap().rects.len(), 2);
+        assert_eq!(spans[1].as_ref().unwrap().text, "β");
+        assert_eq!(spans[1].as_ref().unwrap().rects[0].x, 0.2);
+        assert!(spans[2].is_none() && spans[3].is_none());
     }
 }

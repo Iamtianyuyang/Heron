@@ -71,6 +71,22 @@ For example, a client that has verified the pinned DDPM source might send the fo
 
 Task search skips hidden paths, linked or unsupported files and files targeted by muted associations. Files are limited to 2 MiB each. There are limits of 12,000 directory entries, 2,400 files, 64 MiB scanned and eight hits per search. Check `truncated` before claiming coverage. A source citation is limited to 80 lines and 3,500 UTF-8 bytes. Keep titles within 180 bytes, details within 1,420 bytes and the answer within 8,192 bytes. Shorten oversized questions or responses. The desktop checks geometry, source identity and selection again before saving. Human review is still required to establish semantic correctness.
 
+### Numbered symbol pairs
+
+A paper part with a verified source can include up to 16 entries in an optional `bindings` array. Send them in reading order. For example, if the first selected line contains `α` and source line 17 reads `alpha = alpha + step`, the first occurrence can be cited with the following part field.
+
+```json
+{
+  "bindings": [
+    {"paperLine": 1, "symbol": "α", "codeLine": 17, "variable": "alpha", "codeOccurrence": 1}
+  ]
+}
+```
+
+Copy `symbol` verbatim from the extracted `paperLines`, including accents and spaces. Use the 1-based selection line and the absolute 1-based source line within the part’s citation. For repeated symbols or whole identifiers, specify the 1-based `paperOccurrence` or `codeOccurrence` on that line. The server checks the text against the task and verified source. Correct an invalid reference before resubmitting, or omit an uncertain pair. No PDF coordinates, source columns or display numbers are accepted from the client.
+
+The desktop shows the proposed pairs before acceptance. **采纳并编号** saves the main link and child pairs in one undo group. **仅连线** skips the pairs. **补充编号** preserves an existing matching link and its notes. Heron resolves the actual glyphs and identifier columns locally and rechecks the files before writing. A failed group leaves the previous links intact. Older answers without `bindings` still use the ordinary link workflow.
+
 ## Reproduce the desktop test
 
 Run [mcp-selection.ps1](../scripts/e2e/mcp-selection.ps1) on Windows using PowerShell 7.4 or newer. Provide the clean DDPM example folder containing the pinned paper, author source and project manifest. The script copies just those three verified files into a new temporary workspace. It starts with zero annotations, uses a real GPUI window and checks SQLite after preview, acceptance, undo, redo and restart. The test compares the proposed dashed stroke with the committed continuous stroke in the DDPM page margin. A fixed client response tests transport and review. Neither mode requests model inference.

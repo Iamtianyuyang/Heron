@@ -148,10 +148,10 @@ impl HeronApp {
                 "解释所选代码，说明输入、输出和关键步骤。可用 heron_lookup_line 核对已有的论文关联。"
             }
             Intent::Explain => {
-                "解释这段选区的含义，定位最直接的实现，说明具体文件、函数、行号与依据。"
+                "解释这段选区的含义，定位最直接的实现，说明具体文件、函数、行号与依据。公式中的符号与变量请用 bindings 配对。"
             }
             Intent::Split => {
-                "把论文框按算法步骤细分，逐段解释并对应到最短的源码范围，每一步单独作为候选。"
+                "把论文框按算法步骤细分，逐段解释并对应到最短的源码范围，每一步单独作为候选。公式中的符号与变量请用 bindings 配对。"
             }
         };
         self.mcp_copy_text(format!("请调用 Heron 的 heron_take_task，处理刚发出的任务。{purpose} 用 heron_find_code 查证，在这里回答我，并用 heron_submit_result 把回答和候选送回 Heron。证据不足请说明，不要猜测或修改文件。"),"已复制问题，粘贴到刚才配对的 AI 会话即可。",cx);

@@ -12,6 +12,7 @@ use std::time::SystemTime;
 mod paper;
 mod ports;
 mod resize;
+mod reviewed;
 pub(super) mod selection;
 mod wire;
 pub use paper::{PaperBlockReceipt, PaperBlockWrite};
@@ -55,6 +56,7 @@ pub struct BlockEdit {
     generation: u64,
     revision: u64,
     action: Action,
+    parameters: Vec<(Region, Link)>,
     verified: Option<Vec<(String, (u64, SystemTime))>>,
 }
 
@@ -113,6 +115,12 @@ impl BlockEdit {
             ) {
                 selection::verify_quick_range(&text, code)?;
             }
+            for (_, pair) in &self.parameters {
+                selection::verify_quick_range(&text, &pair.code)?;
+                if !selection::matches(&text, &pair.code) {
+                    return Err(stale());
+                }
+            }
             if !selection::matches(&text, code) || file_stamp(&self.root, &code.path)? != stamp {
                 return Err(stale());
             }
@@ -133,6 +141,7 @@ impl ProjectSession {
             generation: self.generation,
             revision: self.state.registry_revision,
             action,
+            parameters: Vec::new(),
             verified: None,
         })
     }
@@ -236,6 +245,15 @@ impl ProjectSession {
     /// As with a quick link, both files and the exact excerpt must still
     /// match during verification. The original box and its notes stay intact.
     pub fn plan_source_link(&self, link: Link, file_hash: &str) -> Result<BlockEdit, AppError> {
+        self.source_link_edit(link, file_hash, false)
+    }
+
+    fn source_link_edit(
+        &self,
+        link: Link,
+        file_hash: &str,
+        adding_parameters: bool,
+    ) -> Result<BlockEdit, AppError> {
         link.validate().map_err(AppError::Validation)?;
         let file = &self.registry.file;
         let region = file
@@ -253,8 +271,9 @@ impl ProjectSession {
         {
             return Err(stale());
         }
-        if file.links.iter().any(|other| {
-            other.region_id == link.region_id
+        if !adding_parameters
+            && file.links.iter().any(|other| {
+                other.region_id == link.region_id
                 && other.role == link.role
                 // A manually selected function can omit indentation. An
                 // identical trimmed range counts as the same full-line citation.
@@ -262,7 +281,8 @@ impl ProjectSession {
                 && other.code.start == link.code.start
                 && other.code.end == link.code.end
                 && other.code.hash == link.code.hash
-        }) {
+            })
+        {
             return Err(AppError::Validation("这两个块已经连上了。".into()));
         }
         self.plan_block_edit(Action::Connect {
@@ -340,6 +360,10 @@ impl ProjectSession {
         self.accept_generation(edit.generation)?;
         if self.lock.is_none() || self.state.registry_revision != edit.revision {
             return Err(stale());
+        }
+        if !edit.parameters.is_empty() {
+            let receipt = self.prepare_pdf_block_write(edit)?.run()?;
+            return self.finish_pdf_block_write(receipt);
         }
         for (path, stamp) in edit.verified.ok_or_else(stale)? {
             if file_stamp(&self.root, &path)? != stamp {

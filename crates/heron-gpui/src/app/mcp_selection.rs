@@ -68,6 +68,14 @@ pub(in crate::app) fn cited_area(
     area: &PageArea,
     selection: &[heron_pdf::TextMatch],
 ) -> Result<PageArea, String> {
+    text_bounds(area, selection, 4500)
+}
+
+pub(in crate::app) fn text_bounds(
+    area: &PageArea,
+    selection: &[heron_pdf::TextMatch],
+    side_margin: u32,
+) -> Result<PageArea, String> {
     let mut result = area.clone();
     let (mut left, mut top, mut right, mut bottom) = (area.right, area.bottom, area.left, area.top);
     for r in selection.iter().flat_map(|line| &line.rects) {
@@ -82,9 +90,8 @@ pub(in crate::app) fn cited_area(
     // A short line in a left-hand column may only have a clear exit on
     // the left. Leave room for a 1.2 px routing band plus raster rounding
     // at reading widths, without expanding past the approved rectangle.
-    const SIDE_MARGIN: u32 = 4500;
-    result.left = left.saturating_sub(SIDE_MARGIN).max(area.left);
-    result.right = (right + SIDE_MARGIN).min(area.right);
+    result.left = left.saturating_sub(side_margin).max(area.left);
+    result.right = (right + side_margin).min(area.right);
     result.top = top.saturating_sub(1100).max(area.top);
     result.bottom = (bottom + 1100).min(area.bottom);
     Ok(result)

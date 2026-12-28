@@ -1102,11 +1102,11 @@ fn whole_identifier_at(text: &[u16], offset: usize, name: &str) -> bool {
     !after.chars().next().is_some_and(is_identifier_continue)
 }
 
-fn is_identifier_start(character: char) -> bool {
+pub(crate) fn is_identifier_start(character: char) -> bool {
     matches!(character, '$' | '_') || character.is_alphabetic()
 }
 
-fn is_identifier_continue(character: char) -> bool {
+pub(crate) fn is_identifier_continue(character: char) -> bool {
     matches!(character, '$' | '_' | '\u{200c}' | '\u{200d}') || character.is_alphanumeric()
 }
 

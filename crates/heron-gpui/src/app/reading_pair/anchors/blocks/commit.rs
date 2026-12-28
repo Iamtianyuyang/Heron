@@ -71,7 +71,7 @@ pub(super) enum Change {
 
 pub(super) enum Action<'a> {
     Quick(Option<TextRange>),
-    Reviewed(Option<&'a Region>, &'a Link),
+    Reviewed(Option<&'a Region>, &'a Link, Vec<(Region, Link)>),
     Code,
     Connect(
         &'a str,
@@ -145,17 +145,18 @@ impl HeronApp {
             .filter(|editor| !editor.dirty() && self.editor_error.is_none())
             .ok_or("请先保存源码")?;
         match action {
-            Action::Reviewed(region, link) => {
+            Action::Reviewed(region, link, bindings) => {
                 let draft = self.reading_pair.as_ref().and_then(|p| p.anchors.draft);
                 let pending = records::PendingLink::new(self, editor, link.id.clone(), draft);
-                match region {
-                    Some(region) => {
-                        session.plan_region_link(region.clone(), link.clone(), editor.file_hash())
-                    }
-                    None => session.plan_source_link(link.clone(), editor.file_hash()),
-                }
-                .map(|edit| (edit, Change::Link(pending, None)))
-                .map_err(|error| error.to_string())
+                session
+                    .plan_reviewed_links(
+                        region.cloned(),
+                        link.clone(),
+                        editor.file_hash(),
+                        bindings,
+                    )
+                    .map(|edit| (edit, Change::Link(pending, None)))
+                    .map_err(|error| error.to_string())
             }
             Action::Quick(parameter) => self
                 .plan_paper_box(parameter, editor)

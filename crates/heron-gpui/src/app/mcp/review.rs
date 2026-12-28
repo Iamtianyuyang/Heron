@@ -8,7 +8,9 @@ use heron_domain::selection::clip;
 use heron_mcp::crypto::is_uuid_format;
 use heron_mcp::selection_task::{SelectionAnswer, SelectionPart, SourceRange, MAX_PARTS};
 
+mod bindings;
 pub(in crate::app) struct ReviewedBox {
+    pub bindings: Vec<(PageArea, CodeAnchor, String)>,
     pub area: PageArea,
     pub parent: Option<String>,
     pub code: Option<CodeAnchor>,
@@ -316,7 +318,7 @@ impl HeronApp {
         cx.notify();
     }
 
-    fn reviewed_box(&self, index: usize) -> Result<ReviewedBox, String> {
+    fn reviewed_box(&self, index: usize, include_bindings: bool) -> Result<ReviewedBox, String> {
         let state = self.mcp_ui.task.as_ref().ok_or("任务已结束。")?;
         let part = state
             .answer
@@ -345,7 +347,13 @@ impl HeronApp {
             peer.fingerprint,
             peer.session
         );
+        let bindings = if include_bindings {
+            self.resolve_bindings(&state.job, part, &area)?
+        } else {
+            vec![]
+        };
         Ok(ReviewedBox {
+            bindings,
             area,
             parent,
             code,
@@ -354,9 +362,9 @@ impl HeronApp {
         })
     }
 
-    fn accept_mcp_part(&mut self, index: usize, cx: &mut Context<Self>) {
+    fn accept_mcp_part(&mut self, index: usize, include_bindings: bool, cx: &mut Context<Self>) {
         self.mcp_ui.error = self
-            .reviewed_box(index)
+            .reviewed_box(index, include_bindings)
             .and_then(|proposal| self.commit_reviewed_box(proposal, cx))
             .err();
         cx.notify();
@@ -564,6 +572,15 @@ impl HeronApp {
                         crate::app::reading_pair::line_range((s.start, s.end))
                     )));
                 }
+                if !part.bindings.is_empty() {
+                    let pairs = part
+                        .bindings
+                        .iter()
+                        .map(|p| format!("{} → {} (L{})", p.symbol, p.variable, p.code_line))
+                        .collect::<Vec<_>>()
+                        .join("    ");
+                    group = group.child(caption(format!("变量对应 · {pairs}")));
+                }
                 if !saved {
                     let can_save = self.mcp_preview_area().is_some()
                         && (part.source.is_none() || self.mcp_preview_source().is_some())
@@ -598,15 +615,19 @@ impl HeronApp {
                                     })
                                 })
                             });
+                    let numbered = !part.bindings.is_empty();
                     let label = match (duplicate, existing.is_some(), part.source.is_some()) {
+                        (true, _, _) if numbered => "补充编号",
+                        _ if numbered => "采纳并编号",
                         (true, _, _) => "已有这条关联",
                         (_, true, true) => "连到已有框",
                         (_, true, false) => "已有原文框",
                         (_, false, true) => "采纳并连线",
                         (_, false, false) => "保留为框",
                     };
-                    let can_save =
-                        can_save && !duplicate && (existing.is_none() || part.source.is_some());
+                    let can_save = can_save
+                        && (!duplicate || numbered)
+                        && (existing.is_none() || part.source.is_some());
                     group = group.child(
                         div()
                             .flex()
@@ -617,7 +638,18 @@ impl HeronApp {
                                     "mcp-accept",
                                     ButtonKind::Primary,
                                     can_save,
-                                    move |app, cx| app.accept_mcp_part(index, cx),
+                                    move |app, cx| app.accept_mcp_part(index, true, cx),
+                                    cx,
+                                ))
+                            })
+                            .when(numbered && !duplicate, |row| {
+                                row.child(action_button(
+                                    "仅连线",
+                                    "mcp-accept-line",
+                                    ButtonKind::Secondary,
+                                    self.mcp_preview_area().is_some()
+                                        && self.mcp_preview_source().is_some(),
+                                    move |app, cx| app.accept_mcp_part(index, false, cx),
                                     cx,
                                 ))
                             })

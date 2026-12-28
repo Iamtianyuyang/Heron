@@ -258,3 +258,91 @@ fn quick_parameter_and_multiline_link_each_commit_as_one_undo_group() {
         SOURCE
     );
 }
+
+fn reviewed_fixture() -> (Region, Link, Vec<(Region, Link)>) {
+    let (parent, mut main) = drawing("step", area(10, 800));
+    main.code = block("source", 2, 2, "🚀α = model(x)").code;
+    let (mut child, pair) = parameter();
+    child.parent_id = Some(parent.id.clone());
+    let (mut other, mut second) = drawing("model", area(320, 430));
+    other.parent_id = Some(parent.id.clone());
+    second.code = block("id", 2, 2, "model").code;
+    second.code.start_column = Some(7);
+    second.code.end_column = Some(12);
+    second.code.symbol = Some("model".into());
+    (parent, main, vec![(child, pair), (other, second)])
+}
+
+#[test]
+fn numbered_review_is_one_checked_write_and_can_fill_an_existing_link() {
+    for existing in [false, true] {
+        let (_temp, mut session) = desk();
+        add(&mut session, "untouched", 900, 1200);
+        let (parent, main, pairs) = reviewed_fixture();
+        if existing {
+            let mut saved = main.clone();
+            saved.note = "original note".into();
+            session.create_region_link(parent.clone(), saved).unwrap();
+        }
+        let original = session.registry().clone();
+        let mut edit = session
+            .plan_reviewed_links((!existing).then_some(parent), main, &hash(SOURCE), pairs)
+            .unwrap();
+        edit.verify().unwrap();
+        let receipt = session
+            .prepare_pdf_block_write(edit)
+            .unwrap()
+            .run()
+            .unwrap();
+        session.finish_pdf_block_write(receipt).unwrap();
+        let saved = session.registry().clone();
+        assert_eq!(saved.file.links.len(), 4);
+        assert_eq!(saved.file.regions.len(), 4);
+        saved.file.validate().unwrap();
+        assert_eq!(
+            saved.state.registry_revision,
+            original.state.registry_revision + 1
+        );
+        session.reload().unwrap();
+        assert_eq!(&saved, session.registry());
+        session.undo().unwrap();
+        assert_eq!(session.registry().file, original.file);
+        session.redo().unwrap();
+        assert_eq!(session.registry().file, saved.file);
+    }
+}
+
+#[test]
+fn numbered_review_rolls_back_bad_child_and_rechecks_source_inside_writer() {
+    let (_temp, session) = desk();
+    let before = session.registry().clone();
+    for fail in 0..3 {
+        let (parent, main, mut pairs) = reviewed_fixture();
+        if fail == 0 {
+            pairs[1].1.id = pairs[0].1.id.clone();
+        }
+        if fail == 1 {
+            pairs[1].1.code.end_column = Some(10);
+        }
+        let mut edit = session
+            .plan_reviewed_links(Some(parent), main, &hash(SOURCE), pairs)
+            .unwrap();
+        if fail == 1 {
+            assert!(edit.verify().is_err());
+            continue;
+        }
+        edit.verify().unwrap();
+        let write = session.prepare_pdf_block_write(edit).unwrap();
+        if fail == 2 {
+            fs::write(session.root().join(CODE), format!("{SOURCE}# change")).unwrap();
+        }
+        assert!(write.run().is_err());
+        assert_eq!(
+            session
+                .database
+                .load_registry(session.project_key())
+                .unwrap(),
+            before
+        );
+    }
+}

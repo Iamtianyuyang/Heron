@@ -14,7 +14,7 @@
 
 We selected lines 9–12 of Algorithm 1 in Heron and asked Codex to find the Triton implementation without giving it a source file or code line numbers. **Codex proposed four links in 71 seconds** on this run. The timing ends when Heron receives the proposals, before human review. The video skips the wait.
 
-Once you accept a link, selecting a step brings its code into view. You can also pair individual symbols with variables. Click **4** to see where the kernel sums a row, then click the number in the code to go back.
+Once you accept a link, selecting a step brings its code into view. The current source build also lets Codex propose individual symbol pairs. Choose **采纳并编号** (Accept and number) once to save the step and its numbered pairs. Click **4** to see where the kernel sums a row, then click the number in the code to go back.
 
 [Download the 37-second video](docs/media/heron-demo.mp4?raw=true) · 2560 × 1440 · Chinese captions · No audio
 
@@ -49,7 +49,9 @@ At **00:12**, select a proposal to preview the dashed line. Choose **采纳并�
 
 At **00:20**, look closely at line 10. The paper shifts the scores by the current block’s row maximum. The kernel also compares that value with the previous `lse_i`. This changes the scale of both the weights and the row sum.
 
-Codex explained these correspondences in its reply. The numbered jumps at **00:22** use manually bound pairs in a separate take of the same example. To set them up, box each symbol, choose **绑定参数** (Bind parameter), then click its variable in the code.
+**Automatic numbering in the current source build** requires matching builds of both `heron-gpui` and `heron-mcp`. Select line 10 and ask Codex to return four `bindings` in reading order for the Triton branch without bias. Check the symbol names and source locations in the reply, then choose **采纳并编号** (Accept and number). **仅连线** (Link only) keeps just the step. **补充编号** (Add numbers) adds pairs to an existing matching link. One undo reverses the group.
+
+The v0.0.65 preview shown at **00:22** uses manual pairs. To bind a symbol yourself, box it, choose **绑定参数** (Bind parameter), then click its variable in the code.
 
 | Number | Symbol on line 10 | Triton variable | What to look for |
 | --- | --- | --- | --- |

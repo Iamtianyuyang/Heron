@@ -346,7 +346,7 @@ fn tool_definitions(allow_write: bool) -> Vec<Value> {
         }),
         json!({
             "name": "heron_submit_result",
-            "description": "Return a selection explanation and candidate steps for review. Use taskId=id from heron_take_task. Send result as {answer,parts:[{title,detail,firstLine,lastLine,source?:{file,start,end,revision}}]}. Paper indices are 1-based and inclusive; source is optional and checked against heron_find_code. No writes. Legacy jobs accept serialized review packets.",
+            "description": "Return a selection explanation and candidate steps for review. Use taskId=id from heron_take_task. Send result as {answer,parts:[{title,detail,firstLine,lastLine,source?:{file,start,end,revision},bindings?:[{paperLine,symbol,codeLine,variable,paperOccurrence?,codeOccurrence?}]}]}. Include verified symbol pairs for formulas. Copy exact PDF text and full identifiers. Use 1-based paperLines indices and absolute code lines. Paper indices are 1-based and inclusive; source is optional and checked against heron_find_code. No writes. Legacy jobs accept serialized review packets.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -357,6 +357,18 @@ fn tool_definitions(allow_write: bool) -> Vec<Value> {
                             "parts":{"type":"array","maxItems":12,"items":{
                                 "type":"object","properties":{
                                     "title":{"type":"string","description":"1–180 UTF-8 bytes"},"detail":{"type":"string","description":"1–1420 UTF-8 bytes"},
+                                    "bindings":{"type":"array","maxItems":16,"items":{
+                                        "type":"object","additionalProperties":false,
+                                        "required":["paperLine","symbol","codeLine","variable"],
+                                        "properties":{
+                                            "paperLine":{"type":"integer","minimum":1},
+                                            "symbol":{"type":"string","minLength":1,"maxLength":96},
+                                            "paperOccurrence":{"type":"integer","minimum":1},
+                                            "codeLine":{"type":"integer","minimum":1},
+                                            "variable":{"type":"string","minLength":1,"maxLength":128},
+                                            "codeOccurrence":{"type":"integer","minimum":1}
+                                        }
+                                    }},
                                     "firstLine":{"type":"integer","minimum":1},
                                     "lastLine":{"type":"integer","minimum":1},
                                     "source":{"type":"object","properties":{
@@ -881,6 +893,10 @@ fn submit_result_tool(arguments: &Map<String, Value>, server: &Server) -> Result
             if let Some(s) = &mut part.source {
                 let text = sources.read(&s.file)?;
                 s.excerpt = s.verified_excerpt(&text)?;
+                for binding in &part.bindings {
+                    binding.paper_span(&task.paper_lines)?;
+                    binding.code_span(s)?;
+                }
             }
         }
         let checked = serde_json::to_string(&answer).map_err(|_| "Cannot encode result.")?;

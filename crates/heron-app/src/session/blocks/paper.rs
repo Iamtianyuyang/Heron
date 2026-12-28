@@ -8,6 +8,13 @@ use super::{
 use crate::session::registry_write::RegistryWrite;
 
 enum Mutation {
+    Numbered {
+        parent: Box<Region>,
+        new_parent: bool,
+        link: Link,
+        add_main: bool,
+        pairs: Vec<(Region, Link)>,
+    },
     Create {
         region: Box<Region>,
         link: Option<Link>,
@@ -52,6 +59,24 @@ impl PaperBlockWrite {
     pub fn run(self) -> Result<PaperBlockReceipt, AppError> {
         let target = &self.target;
         let (state, custom_ports) = match &self.mutation {
+            Mutation::Numbered {
+                parent,
+                new_parent,
+                link,
+                add_main,
+                pairs,
+            } => {
+                let state = target.database.create_reviewed_links(
+                    &target.key,
+                    target.revision,
+                    parent,
+                    *new_parent,
+                    add_main.then_some(link),
+                    pairs,
+                    || self.check_files(),
+                )?;
+                (state, None)
+            }
             Mutation::Create {
                 region,
                 link,
@@ -109,6 +134,46 @@ impl ProjectSession {
         }
         let stamps = edit.verified.ok_or_else(stale)?;
         let mutation = match edit.action {
+            action if !edit.parameters.is_empty() => {
+                let (parent, new_parent, link, add_main) = match action {
+                    Action::Paper(mut parent, Some(quick)) => {
+                        if !self.prepare_paper_region(&mut parent)?.is_empty() {
+                            return Err(stale());
+                        }
+                        (parent, true, quick.link, true)
+                    }
+                    Action::Connect {
+                        link,
+                        code_id: None,
+                        binding: None,
+                        ..
+                    } => {
+                        let file = &self.registry.file;
+                        let parent = file
+                            .regions
+                            .iter()
+                            .find(|r| Some(&r.id) == link.region_id.as_ref() && !r.muted)
+                            .ok_or_else(stale)?;
+                        let existing = file.links.iter().find(|l| {
+                            l.region_id == link.region_id
+                                && l.role == link.role
+                                && super::same_code_block(&l.code, &link.code)
+                        });
+                        if existing.is_some_and(|l| l.muted) {
+                            return Err(stale());
+                        }
+                        (parent.clone(), false, link, existing.is_none())
+                    }
+                    _ => return Err(stale()),
+                };
+                Mutation::Numbered {
+                    parent: Box::new(parent),
+                    new_parent,
+                    link,
+                    add_main,
+                    pairs: edit.parameters,
+                }
+            }
             Action::Paper(mut region, quick) => {
                 let children = self
                     .prepare_paper_region(&mut region)?
@@ -137,7 +202,9 @@ impl ProjectSession {
         };
         let (paper, link) = match &mutation {
             Mutation::Create { region, link, .. } => (&region.theory.path, link.as_ref()),
-            Mutation::Connect { link, .. } => (&link.theory.path, Some(link)),
+            Mutation::Numbered { link, .. } | Mutation::Connect { link, .. } => {
+                (&link.theory.path, Some(link))
+            }
         };
         let paths = std::iter::once(paper).chain(link.map(|item| &item.code.path));
         if !paths.eq(stamps.iter().map(|(path, _)| path)) {
@@ -162,6 +229,27 @@ impl ProjectSession {
         } = receipt;
         write.target.check_receipt(self)?;
         match write.mutation {
+            Mutation::Numbered {
+                parent,
+                new_parent,
+                link,
+                add_main,
+                pairs,
+            } => {
+                use crate::session::compare_regions;
+                let file = &mut self.registry.file;
+                if new_parent {
+                    insert_sorted(&mut file.regions, *parent, compare_regions);
+                }
+                if add_main {
+                    insert_sorted(&mut file.links, link, compare_links);
+                }
+                for (region, link) in pairs {
+                    insert_sorted(&mut file.regions, region, compare_regions);
+                    insert_sorted(&mut file.links, link, compare_links);
+                }
+                Ok(self.finish_mutation(state))
+            }
             Mutation::Connect { link, .. } => {
                 insert_sorted(&mut self.registry.file.links, link, compare_links);
                 if let Some(custom) = custom_ports {

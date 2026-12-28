@@ -1524,12 +1524,28 @@ fn selection_tasks_scope_source_search_and_only_return_checked_candidates() {
         true
     );
     fs::write(&path, text).unwrap();
+    assert!(taken["prompt"].as_str().unwrap().contains("bindings"));
+    result["result"]["parts"][0]["bindings"] = json!([{
+        "paperLine":2,"symbol":"sample","codeLine":2,"variable":"noise"
+    }]);
+    for (field, value) in [("symbol", "missing"), ("variable", "noi")] {
+        let mut bad = result.clone();
+        bad["result"]["parts"][0]["bindings"][0][field] = json!(value);
+        assert_eq!(
+            client.tool("heron_submit_result", bad)["result"]["isError"],
+            true
+        );
+    }
     let reply = client.tool("heron_submit_result", result.clone());
     assert_eq!(
         reply["result"]["structuredContent"]["status"], "queued-for-review",
         "{reply}"
     );
     let returned = desktop.wait_for("answer", |v| v["job"]["stage"] == "returned");
+    assert_eq!(
+        returned["job"]["result"]["parts"][0]["bindings"],
+        result["result"]["parts"][0]["bindings"]
+    );
     assert_eq!(
         returned["job"]["result"]["parts"][0]["source"]["excerpt"],
         "    y = noise(x)"
