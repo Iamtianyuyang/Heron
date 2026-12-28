@@ -14,7 +14,7 @@ On page 5 of [FlashAttention](examples/flash-attention/papers/flash-attention.pd
 
 Heron is a local desktop app for reading papers alongside source code. Connect a passage to an implementation, pair individual symbols with variables, and add your own LaTeX between paragraphs. When you write your own paper, keep the manuscript, compiled PDF, and code open together.
 
-[Download the full video](docs/media/heron-demo.mp4?raw=true) · 2560 × 1440 · English captions · No audio
+[Download the full video](docs/media/heron-demo.mp4?raw=true) · 2560 × 1440 · Chinese captions · No audio
 
 ## Try FlashAttention on Windows
 
@@ -47,7 +47,7 @@ Now box **all of line 10**, select [lines 215–217](examples/flash-attention/co
 
 ### 00:38 · Jump between the paper and the kernel
 
-Click **1**, **2**, **3**, and **4** beside the paper to follow each pair. Click **3** beside the code to find the corresponding weights in the paper.
+Click **1**, **2**, **3**, and **4** beside the paper to follow each pair. Click **3** beside the code to find the corresponding weights in the paper. The video adds a spotlight and arrows to make the jumps easier to follow.
 
 ![FlashAttention page 5 in Heron, with the four numbered pairs and the connection to the forward kernel](docs/media/flash-attention.png)
 
