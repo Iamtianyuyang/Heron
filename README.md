@@ -3,7 +3,7 @@
 <p align="center"><strong>Trace an equation to the lines of code that implement it.</strong></p>
 
 <p align="center">
-  <a href="docs/media/heron-demo.mp4">Watch the FlashAttention demo (1:26)</a> ·
+  <a href="docs/media/heron-demo.mp4">Watch the FlashAttention and Codex demo (2:00)</a> ·
   <a href="https://github.com/Iamtianyuyang/Heron/releases/tag/v0.0.65">Windows preview</a> ·
   <a href="docs/media/flash-attention.zip?raw=true">Download the example</a>
 </p>
@@ -61,7 +61,15 @@ Choose **剪开** (Cut) and click just below Algorithm 1. To spell out the row s
 \ell_{ij} = \sum_k e^{s_k - m_{ij}}
 ```
 
-Choose **LaTeX**, **渲染** (Rendered), or **两者** (Both), then **保存** (Save). Reopen the same folder to revisit the link. Use **原文** (Original) to compare the page with and without your insertion.
+Choose **LaTeX**, **渲染** (Rendered), or **两者** (Both), then **保存** (Save). Use **原文** (Original) to compare the page with and without your insertion.
+
+### 01:13 · Ask Codex to find the implementation over MCP
+
+Line 9 of Algorithm 1 computes $S_{ij} = Q_i K_j^\top$. This segment starts with [Codex already paired with Heron](docs/mcp.md#connect-the-current-project). To try it yourself, box line 9, choose **问 AI → 找对应代码** (Ask AI → Find matching code), then send the copied question to the paired Codex chat. Ask for the shortest matching range in the Triton forward kernel.
+
+Codex picked up the selection with `heron_take_task`, checked the source with `heron_find_code`, and returned a candidate with `heron_submit_result`. The video condenses the wait and shows the actual call sequence. On [line 183](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L183), `qk += tl.dot(q, k, trans_b=True)` uses the transpose of the key block.
+
+Select the candidate to preview the dashed line. **查看记录** (View log) shows which files Codex consulted. Choose **采纳并连线** (Accept and link) to save the connection as a solid line. A proposal stays temporary until you accept it.
 
 ## Write your own paper
 
