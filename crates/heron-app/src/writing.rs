@@ -9,6 +9,7 @@ use heron_store::sha256_hex;
 
 use crate::error::AppError;
 use crate::session::ProjectSession;
+use crate::snapshots::is_link_or_reparse;
 
 pub const WRITING_DIR: &str = "theory";
 pub const MAX_WRITING_BYTES: usize = 2 * 1024 * 1024;
@@ -921,22 +922,6 @@ fn replace_path(source: &Path, target: &Path) -> std::io::Result<()> {
         }
         attempt += 1;
         std::thread::sleep(std::time::Duration::from_millis(30));
-    }
-}
-
-fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-    #[cfg(not(windows))]
-    {
-        false
     }
 }
 

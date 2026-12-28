@@ -12,6 +12,8 @@ use heron_domain::parse_project_manifest;
 use heron_pdf::{NormalizedRect, PageText, PdfDocument};
 use serde_json::{json, Map, Value};
 
+use crate::channel::is_link_or_reparse;
+
 pub const MAX_DOCUMENT_CHUNK: usize = 8_000;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;
 const MAX_MARKDOWN_BYTES: u64 = 2 * 1024 * 1024;
@@ -699,21 +701,6 @@ fn optional_string(
             .map(str::to_string)
             .ok_or_else(|| ProjectError::Invalid(format!("Candidate {key} is invalid."))),
     }
-}
-
-fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    false
 }
 
 fn utf8_text(bytes: &[u8], strip_bom: bool) -> Result<String, std::str::Utf8Error> {
