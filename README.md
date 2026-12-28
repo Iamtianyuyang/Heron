@@ -12,9 +12,9 @@
 
 Where does FlashAttention compute the row sum on page 5? Follow the line from `rowsum` in [Algorithm 1](examples/flash-attention/papers/flash-attention.pdf) to [`l_ij = tl.sum(p, 1)` in the Triton kernel](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217).
 
-The paper spans 34 pages and its [code tree](examples/flash-attention/code) contains 938 files. We selected steps 9–12 in Heron and asked Codex to find the Triton implementation without specifying a file or line numbers. **Codex proposed four links in 71 seconds** on this run. That measures the time from asking about the selection to receiving proposals, before human review. The video skips the wait.
+Select the steps you want to understand and ask Codex where they appear in the [codebase](examples/flash-attention/code). In this example, **Codex quickly matched each step to a section of the Triton kernel** without a file name or line numbers. Review the suggested links in Heron and keep the ones you’ve checked.
 
-Once you accept a link, selecting a step brings its code into view. In a second run with the **current source build**, we asked Codex to pair the symbols in step 10 with individual variables. Click **4** in the paper to find the row sum, then click the same number in the code to go back.
+Click a linked step to bring its code into view. In a separate query with the **current source build**, we asked Codex to match the symbols in step 10 to individual variables. Click **4** in the paper to find the row sum, then click the same number in the code to go back.
 
 [Download the 47-second video](docs/media/heron-demo.mp4?raw=true) · 1920 × 1080 · Chinese captions · No audio
 
