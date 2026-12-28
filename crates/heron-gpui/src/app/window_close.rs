@@ -13,7 +13,7 @@ impl HeronApp {
             self.dismiss_research_copy(window, cx);
             return false;
         }
-        if self.guard_window_buffers(cx) || self.guard_preference_write(cx) {
+        if self.guard_tex(cx) || self.guard_window_buffers(cx) || self.guard_preference_write(cx) {
             return false;
         }
         if self.guard_dirty_writing("退出")

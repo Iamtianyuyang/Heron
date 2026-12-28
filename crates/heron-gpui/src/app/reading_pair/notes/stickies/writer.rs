@@ -7,7 +7,7 @@ pub(super) enum Pending {
 
 impl HeronApp {
     pub(in crate::app) fn sticky_pending(&self) -> bool {
-        self.stickies.pending.is_some()
+        self.tex.saving || self.stickies.pending.is_some()
     }
 
     pub(in crate::app) fn guard_sticky_write(&mut self, cx: &mut Context<Self>) -> bool {

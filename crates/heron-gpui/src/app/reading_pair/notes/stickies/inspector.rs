@@ -19,6 +19,9 @@ impl HeronApp {
             .gap(px(tokens::GRID));
         let mut count = 0;
         for note in session.stickies() {
+            if crate::app::tex::is_record(note) {
+                continue;
+            }
             let relevant = match &note.anchor {
                 StickyAnchor::Paper { path, .. } => {
                     self.document.as_ref().is_some_and(|doc| doc.path == *path)

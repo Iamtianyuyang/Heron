@@ -4,6 +4,16 @@
 
 > For Rust + GPUI, start with [workspace navigation](#gpui-workspace-navigation), the [paired reading desk](#gpui-paired-reading-desk), [source editing](#gpui-source-editing) or the [file explorer](#gpui-file-explorer). The sections from [Responsibilities](#responsibilities) onward document the legacy Tauri 2 baseline. See [Rust + GPUI + SQLite migration](../migration/rust-gpui-sqlite.md) for the transition plan.
 
+## GPUI manuscript and derivation preview
+
+From the document desk choose **LaTeX** to edit the root `main.tex` or the default `theory/main.tex`. Choose an existing project `.tex` in the file tree to change manuscripts. Save explicitly. The editor checks the disk version and creates a missing default manuscript exclusively. Closing the panel retains the draft in memory for the session. Save or explicitly discard unsaved edits before changing projects or exiting.
+
+**编译** runs the selected [local engine](../../crates/heron-app/src/latex.rs) in a temporary directory with a single source file and shell escape disabled. Only compile trusted documents. Process containment limits lifetime and does not isolate all filesystem access. The editor supports pdfLaTeX or XeLaTeX on PATH. A failed build preserves the last good preview. SyncTeX must resolve in both directions against the same source revision. Click the compiled page or use **定位选区**. Multi-file documents, bibliography runs and PDF export are outside this preview.
+
+With a PDF open, choose **剪开** and click a line break. The [paper view](../../crates/heron-gpui/src/app/tex/inserts.rs) clips the original page around the insertion and wraps input and math nodes. Each saved block has its own source, rendered or combined presentation. This uses the built-in math parser. Choose **原文** for the continuous reader, selection tools and original frame editing. A block does not modify either the paper or the manuscript.
+
+To link a saved manuscript selection or an insert, choose **关联代码** then click a line number or drag over code. Save the insert to commit its targets. Follow the line label to the right, click a matching gutter line to navigate back, or use **手稿与推导** in the sidebar. The [records](../../crates/heron-gpui/src/app/tex/mod.rs) use a versioned JSON payload in the SQLite sticky journal. The 4096-byte limit includes metadata and target hashes. A manuscript range uses byte offsets and a file digest. A paper position uses a page digest identity and normalized vertical offset. A source target uses its file digest and inclusive zero-based lines. Stale targets require review. Older clients may expose the payload as plain note text. Avoid editing those notes in older clients. The legacy links YAML and link registry API do not exchange these records.
+
 ## GPUI paired reading desk
 
 **Opening a PDF.** The [paper pane](../../crates/heron-gpui/src/app/pdf/recovery/view.rs) shows placeholders while the reader parses the PDF and renders the first bitmap of the active page. At project startup, a source can open beside the paper before parsing finishes. If opening fails, **无法打开 PDF** shows the error. Hover over a shortened message to read it in full.
@@ -86,7 +96,7 @@ Click the handle and use Left/Right for 3 percentage point steps, Home or Enter 
 
 ### GPUI workspace navigation
 
-A single [workspace layout](../workspace-layout.md) places the 48 px global bar, current task, main content and 28 px feedback strip. The five pages 文档, 算法, 快照, 写作 and 设置 remain accessible in the same positions with any document open. Before a project opens, welcome and settings each have one 打开项目 button. An active project adds search, [问 AI](../mcp.md) and 文件/项目 with 打开项目, 导入, 导出 and 刷新. 快速打开 appears in that menu when neither the filename nor the empty document area offers it. Mouse and keyboard navigation use the same list.
+A single [workspace layout](../workspace-layout.md) places the 40 px global bar, current task, main content and 28 px feedback strip. The five pages 文档, 算法, 快照, 写作 and 设置 remain accessible in the same positions with any document open. Before a project opens, welcome and settings each have one 打开项目 button. An active project adds search, [问 AI](../mcp.md) and 更多 with 打开项目, 导入, 导出 and 刷新. 快速打开 appears in that menu when neither the filename nor the empty document area offers it. Mouse and keyboard navigation use the same list.
 
 The [paired toolbar](../../crates/heron-gpui/src/app/reading_pair/navigator/bar/mod.rs) occupies 40 px directly under the global bar. It starts with a directory toggle, the active file and paging controls. Hover over the file to read both paths. The current passage and code range share a flexible middle area capped at 416 px. The scroll areas start together at y=88 in the client. When a margin note cannot fit, hover over 批注 to see its text. A stale location takes priority over normal hints. On another page, one action returns to the passage. Drag from the paper or code frame to connect the two.
 

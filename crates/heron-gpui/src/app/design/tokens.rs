@@ -4,7 +4,7 @@ use std::sync::Arc;
 use gpui::{div, prelude::*, px, rgb, rgba, BoxShadow, Div, FontFeatures};
 
 pub(crate) const GRID: f32 = 4.;
-pub(crate) const TOPBAR_HEIGHT: f32 = 12. * GRID;
+pub(crate) const TOPBAR_HEIGHT: f32 = 10. * GRID;
 pub(crate) const SIDEBAR_WIDTH: f32 = 56. * GRID;
 pub(crate) const INSPECTOR_WIDTH: f32 = 72. * GRID;
 pub(crate) const CONTROL_RADIUS: f32 = 2. * GRID;
@@ -31,8 +31,8 @@ pub(crate) const PANEL: u32 = 0xFFFFFF;
 /// The paper needs a visible edge against its surrounding reading surface.
 pub(crate) const PAPER_DESK: u32 = 0xE9EDF3;
 pub(crate) const CODE_RAIL: u32 = 0xF7F9FC;
-pub(crate) const SIDEBAR: u32 = 0xF8F8FA;
-pub(crate) const NAV_SELECTED: u32 = 0xE9EAF0;
+pub(crate) const SIDEBAR: u32 = 0xF7F8FA;
+pub(crate) const NAV_SELECTED: u32 = 0xE9EEFC;
 pub(crate) const TEXT: u32 = 0x18243B;
 // Neutral wire endpoints and the unassigned wire use the same steel gray.
 pub(crate) const MUTED: u32 = 0x606775;

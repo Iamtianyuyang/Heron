@@ -68,6 +68,20 @@ impl HeronApp {
         width: Pixels,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        if self.tex.open {
+            return self
+                .desk_row(pair.sidebar_visible(), cx)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .truncate()
+                        .child(format!("LaTeX 手稿   /   PDF 预览     ↔     {}", pair.path)),
+                )
+                .children(self.render_draft_switch(cx))
+                .child(self.desk_more(cx))
+                .into_any_element();
+        }
         let paper = self.document.as_ref();
         let pdf = paper.is_some_and(|document| document.pdf.is_some());
         let dock = self.docked_reading_tabs();

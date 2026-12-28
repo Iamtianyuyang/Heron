@@ -103,7 +103,7 @@ impl HeronApp {
             panel = panel.child(
                 div()
                     .px(px(tokens::SECTION_GAP))
-                    .text_size(px(tokens::BODY))
+                    .text_size(px(self.nav_font))
                     .text_color(rgb(MUTED))
                     .line_height(px(20.))
                     .child("还没有关联。将段落旁的圆点拖到代码块即可连接。"),
@@ -167,7 +167,7 @@ impl HeronApp {
                             .w_full()
                             .min_h(px(0.))
                             .overflow_y_scroll()
-                            .text_size(px(tokens::BODY))
+                            .text_size(px(self.nav_font))
                             .line_height(px(20.))
                             .text_color(rgb(TEXT))
                             .whitespace_normal()

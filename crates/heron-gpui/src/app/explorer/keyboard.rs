@@ -35,6 +35,10 @@ impl HeronApp {
         };
         if let Row::Entry(entry) = &row {
             if !entry.is_dir {
+                if self.request_tex_file(&entry.path, cx) {
+                    self.dismiss_pair_drawer(cx);
+                    return;
+                }
                 if self.activate_file_with_drafts(&entry.path, window, cx) {
                     return;
                 }

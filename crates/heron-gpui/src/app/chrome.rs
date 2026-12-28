@@ -28,8 +28,7 @@ pub(super) const PRIMARY_NAV: [(&str, &str, super::CenterView); 5] = [
     ("设置", "btn-view-settings", super::CenterView::Settings),
 ];
 
-/// 缩放热区宽度。顶栏那 48px 是拖动区与按钮的地盘，热区一律从它下面起，
-/// 否则右上角 12×12 会盖住 44×48 的关闭按钮（Designer 23:13 裁定）。
+/// 缩放热区从顶栏下方开始，避免遮挡窗口按钮。
 const RESIZE_BAND: f32 = 8.;
 
 /// 顶栏里留出的可拖动空白：HTCAPTION，双击最大化交给系统。
@@ -270,8 +269,14 @@ pub(super) fn primary_nav(
             .aria_label(label)
             .aria_selected(active)
             .flex_none()
-            .w(px(if compact { 52. } else { 76. }))
-            .h(px(36.))
+            .w(px(if has_project {
+                32.
+            } else if compact {
+                48.
+            } else {
+                70.
+            }))
+            .h(px(32.))
             .flex()
             .flex_col()
             .items_center()
@@ -285,12 +290,18 @@ pub(super) fn primary_nav(
                     .flex()
                     .items_center()
                     .gap(px(6.))
-                    .when(!compact, |b| b.child(icon.draw(17., ink)))
-                    .child(label),
+                    .when(has_project || !compact, |b| b.child(icon.draw(16., ink)))
+                    .when(!has_project, |b| b.child(label)),
             )
             .child(
                 div()
-                    .w(px(if compact { 28. } else { 48. }))
+                    .w(px(if has_project {
+                        16.
+                    } else if compact {
+                        28.
+                    } else {
+                        48.
+                    }))
                     .h(px(2.))
                     .rounded_full()
                     .when(active, |b| b.bg(rgb(tokens::ACCENT))),
@@ -299,6 +310,10 @@ pub(super) fn primary_nav(
             row.child(
                 super::design::controls::press_button(
                     tab.cursor_pointer()
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| super::sidebar::NavigationTip(label.to_owned()))
+                                .into()
+                        })
                         .rounded(px(tokens::CONTROL_RADIUS))
                         .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
                         .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default()),

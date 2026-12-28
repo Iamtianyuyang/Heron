@@ -108,6 +108,10 @@ impl HeronApp {
                     .map(|n| n.to_string_lossy().into_owned())
             });
         let compact = width < px(1120.);
+        let tools = self.center_view == CenterView::Document
+            && self.session.is_some()
+            && self.document.is_some()
+            && !self.canvas.active;
         div()
             .debug_selector(|| "shell-top-bar".into())
             .flex()
@@ -129,20 +133,17 @@ impl HeronApp {
                     .gap(px(6.))
                     .pr(px(if compact { 4. } else { 12. }))
                     .flex_none()
-                    .child(gpui::img(brand_mark()).size(px(30.)).flex_none())
+                    .child(gpui::img(brand_mark()).size(px(24.)).flex_none())
                     .child(
                         div()
                             .font_weight(gpui::FontWeight::BOLD)
-                            .text_size(px(tokens::TITLE))
+                            .text_size(px(self.nav_font + 2.))
                             .child("Heron"),
                     ),
             )
-            .child(chrome::primary_nav(
-                self.center_view,
-                self.session.is_some(),
-                compact,
-                cx,
-            ))
+            .when(self.session.is_none(), |bar| {
+                bar.child(chrome::primary_nav(self.center_view, false, compact, cx))
+            })
             .when_some(
                 project.filter(|p| !p.eq_ignore_ascii_case("heron")),
                 |bar, name| {
@@ -154,8 +155,8 @@ impl HeronApp {
                             .gap(px(8.))
                             .min_w(px(0.))
                             .max_w(px(if compact { 112. } else { 240. }))
-                            .text_size(px(tokens::BODY))
-                            .text_color(rgb(tokens::MUTED))
+                            .text_size(px(self.nav_font))
+                            .text_color(rgb(TEXT))
                             .when(!compact, |el| {
                                 el.child(
                                     div()
@@ -178,13 +179,15 @@ impl HeronApp {
                     )
                 },
             )
+            .when(tools, |bar| bar.child(self.tex_tools(cx)))
             .child(if self.custom_title_bar() {
                 chrome::drag_region("window-drag")
             } else {
                 div().flex_1().min_w(px(0.)).h_full().into_any_element()
             })
             .when(self.session.is_some(), |row| {
-                row.child(self.project_actions(compact, cx))
+                row.child(chrome::primary_nav(self.center_view, true, compact, cx))
+                    .child(self.project_actions(compact, cx))
             })
             .when(
                 self.session.is_none() && self.center_view == CenterView::Settings,
@@ -224,6 +227,7 @@ impl HeronApp {
         let mcp = self.mcp_ui.open;
         let open = self.shell_menu_open();
         let search = action_frame("搜索项目内容", "btn-search")
+            .text_size(px(self.nav_font))
             .gap(px(6.))
             .child(Icon::Search.draw(16., tokens::MUTED))
             .child("搜索")
@@ -246,6 +250,7 @@ impl HeronApp {
             .when(!compact, |el| {
                 el.child(Icon::Network.draw(16., if mcp { tokens::ACCENT } else { tokens::MUTED }))
             })
+            .text_size(px(self.nav_font))
             .child("问 AI")
             .when(!mcp && waiting, |el| {
                 el.child(div().size(px(6.)).rounded_full().bg(rgb(tokens::ACCENT)))
@@ -258,7 +263,8 @@ impl HeronApp {
                 tokens::SIDEBAR
             }))
             .when(open, |b| b.text_color(rgb(tokens::ACCENT)))
-            .child("文件/项目")
+            .text_size(px(self.nav_font))
+            .child("更多")
             .child(Icon::Chevron.draw(14., tokens::MUTED));
         div()
             .debug_selector(|| "shell-actions".into())

@@ -43,6 +43,7 @@ impl HeronApp {
             .border_l_1()
             .border_color(rgba(design::tokens::BORDER_RGBA))
             .bg(rgb(design::tokens::PANEL))
+            .children(self.tex_choices(cx))
             .child(self.render_editor(cx))
             .into_any_element()
     }

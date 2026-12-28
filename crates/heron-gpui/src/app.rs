@@ -42,6 +42,7 @@ mod settings_page;
 mod shell;
 mod sidebar;
 mod snapshots;
+mod tex;
 mod widgets;
 mod window_close;
 mod writing;
@@ -510,6 +511,8 @@ pub struct HeronApp {
     inspector_links: RefCell<InspectorLinkCache>,
     canvas: CanvasState,
     stickies: reading_pair::StickyState,
+    tex: tex::Desk,
+    nav_font: f32,
     pdf_annotations: reading_pair::annotate::State,
     canvas_focus: FocusHandle,
     canvas_positions: Vec<CanvasSavedPosition>,
@@ -572,19 +575,21 @@ impl HeronApp {
             let index = event.visible_range.start;
             let _ = scroll_weak.update(cx, |app, cx| app.on_markdown_scroll(index, cx));
         });
-        let (ui_settings, sidebar_open, settings_damaged, settings_error) =
+        let (ui_settings, sidebar_open, settings_damaged, settings_error, nav_font) =
             match heron_app::settings::load_ui_settings(&data_dir) {
                 Ok(loaded) => (
                     loaded.settings,
                     loaded.reading_sidebar_open,
                     loaded.damaged,
                     None,
+                    loaded.nav_font as f32,
                 ),
                 Err(error) => (
                     heron_app::settings::UiSettings::default(),
                     None,
                     false,
                     Some(format!("无法读取设置：{error}")),
+                    12.,
                 ),
             };
         if let Some(reduce_motion) = ui_settings.reduce_motion {
@@ -592,6 +597,7 @@ impl HeronApp {
             cx.set_reduce_motion(reduce_motion);
         }
         let mut app = Self {
+            nav_font,
             data_dir,
             session: None,
             project_prompt_open: false,
@@ -712,6 +718,7 @@ impl HeronApp {
             }),
             canvas: CanvasState::default(),
             stickies: reading_pair::StickyState::default(),
+            tex: tex::Desk::default(),
             pdf_annotations: reading_pair::annotate::State::default(),
             canvas_focus: cx.focus_handle(),
             canvas_positions: Vec::new(),
@@ -821,6 +828,9 @@ impl HeronApp {
     }
 
     fn load_project(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if self.guard_tex(cx) {
+            return;
+        }
         if self.research_copy_open()
             || self.guard_project_buffers(cx)
             || self.guard_preference_write(cx)
@@ -917,6 +927,7 @@ impl HeronApp {
         self.pending_reading_selection = None;
         self.restoring_reading = true;
         self.stickies = reading_pair::StickyState::default();
+        self.tex = tex::Desk::default();
         self.session = None;
         self.open_error = None;
         self.document = None;
@@ -1105,6 +1116,13 @@ impl HeronApp {
     }
 
     fn open_document(&mut self, path: &str, cx: &mut Context<Self>) {
+        if self.tex.editing_insert() {
+            self.sticky_error("请先保存或取消推导", cx);
+            return;
+        }
+        if self.request_tex_file(path, cx) {
+            return;
+        }
         if self.route_draft_paper(path, cx).is_some() {
             return;
         }
@@ -1486,6 +1504,14 @@ impl HeronApp {
     }
 
     fn guard_paper_navigation(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.tex.expanded() {
+            self.status = Status {
+                tone: Tone::Info,
+                message: "请先关闭手稿、完成推导或退出剪开".into(),
+            };
+            cx.notify();
+            return true;
+        }
         if self.guard_component_composition(cx) {
             return true;
         }
@@ -3105,12 +3131,28 @@ impl HeronApp {
             }
             // 跨行拖 = 整行行框，就地给「建代码块」；单击 = 老行为（选中已有块或清选）。
             if self.reading_pair.is_some() {
+                if self.tex_gutter(anchor, line, window, cx) {
+                    return;
+                }
                 self.finish_source_selection(event, cx);
             }
             cx.notify();
             return;
         }
         if std::mem::take(&mut self.editor_selecting) && self.reading_pair.is_some() {
+            if self.tex.selecting_code() {
+                if let Some(e) = &self.editor {
+                    let range = e.selection();
+                    let last = if range.end.column == 0 && range.end.line > range.start.line {
+                        range.end.line - 1
+                    } else {
+                        range.end.line
+                    };
+                    if self.tex_gutter(range.start.line, last, window, cx) {
+                        return;
+                    }
+                }
+            }
             self.finish_source_selection(event, cx);
             cx.notify();
         }
@@ -3829,6 +3871,9 @@ impl HeronApp {
     }
 
     fn open_search_target(&mut self, path: &str, cx: &mut Context<Self>) -> bool {
+        if self.request_tex_file(path, cx) {
+            return true;
+        }
         if let Some(opened) = self.route_draft_paper(path, cx) {
             return opened;
         }
@@ -3955,7 +4000,7 @@ impl HeronApp {
     ) {
         let key = event.keystroke.key.to_ascii_lowercase();
         let modifiers = event.keystroke.modifiers;
-        if key != "z" || modifiers.alt {
+        if key != "z" || modifiers.alt || self.tex.focused(window, cx) {
             return;
         }
         let secondary = if cx.platform_info().is_mac() {
@@ -4012,6 +4057,9 @@ impl HeronApp {
         }
         let key = event.keystroke.key.to_ascii_lowercase();
         let modifiers = event.keystroke.modifiers;
+        if self.tex.focused(window, cx) {
+            return;
+        }
         let note_focused = self.editing_paper_note() && self.canvas_focus.is_focused(window);
         if note_focused
             && self.canvas.note_marked_range.is_some()
@@ -4583,6 +4631,10 @@ impl HeronApp {
     }
 
     fn undo_action(&mut self, cx: &mut Context<Self>) {
+        if self.tex.editing_insert() {
+            self.sticky_error("请先完成当前推导", cx);
+            return;
+        }
         if self.guard_paper_queue(cx) {
             return;
         }
@@ -4629,6 +4681,10 @@ impl HeronApp {
     }
 
     fn redo_action(&mut self, cx: &mut Context<Self>) {
+        if self.tex.editing_insert() {
+            self.sticky_error("请先完成当前推导", cx);
+            return;
+        }
         if self.guard_paper_queue(cx) {
             return;
         }
@@ -5317,6 +5373,8 @@ impl HeronApp {
         let editing = self.editing && self.editor.is_some() && !paired;
         let body: AnyElement = if self.canvas.active && !editing && document.error.is_none() {
             self.render_canvas(window, cx)
+        } else if self.tex.open && self.center_view == CenterView::Document {
+            self.tex_view(cx)
         } else if document.is_pdf {
             self.render_pdf_document(cx)
         } else if let Some(error) = &document.error {
@@ -5742,6 +5800,9 @@ impl HeronApp {
         };
         let current_page = pdf.current_page;
         let page_content = if let Some(image) = pdf.pages.get(&current_page) {
+            if let Some(view) = self.tex_paper(pdf, image, cx) {
+                return view;
+            }
             let framed = pdf.linked_page == Some(current_page)
                 && self
                     .page_frames()
@@ -7832,6 +7893,7 @@ impl Render for HeronApp {
             }
         }
         self.numerals.inherit(window.text_style().font_features);
+        self.prepare_tex(window, cx);
         self.prepare_pair_motion(window, cx);
         self.prepare_pdf_selection(window, cx);
         self.prepare_paper_index();
@@ -7853,6 +7915,7 @@ impl Render for HeronApp {
                 root.capture_key_down(cx.listener(Self::on_sidebar_context_menu_key))
             })
             .capture_key_down(cx.listener(|app, _, _, cx| app.interrupt_pair_motion(cx)))
+            .capture_key_down(cx.listener(Self::tex_keys))
             .capture_key_down(cx.listener(Self::inline_actions_key))
             .capture_key_down(cx.listener(Self::on_desk_history_key_down))
             .capture_key_down(cx.listener(Self::on_sticky_key))

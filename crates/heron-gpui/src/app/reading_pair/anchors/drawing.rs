@@ -171,6 +171,9 @@ impl HeronApp {
     pub(in crate::app) fn render_pair_wires(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let pdf = self.document.as_ref()?.pdf.as_ref()?;
         pdf.pages.get(&pdf.current_page)?;
+        if self.alternate_paper() {
+            return Some(self.tex_wires(cx));
+        }
         let entity = cx.entity();
         let layout_entity = entity.clone();
         Some(

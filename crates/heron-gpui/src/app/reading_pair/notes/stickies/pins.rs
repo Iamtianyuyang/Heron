@@ -203,6 +203,11 @@ impl HeronApp {
         };
         let seam = viewport.left() + paper;
         for note in session.stickies() {
+            if crate::app::tex::is_record(note)
+                || (matches!(note.anchor, StickyAnchor::Paper { .. }) && self.alternate_paper())
+            {
+                continue;
+            }
             let editing = self.canvas.note_edit.as_ref().is_some_and(|edit| {
                 matches!(&edit.target, CanvasNoteTarget::Sticky { id: Some(id), .. } if id == &note.id)
             });

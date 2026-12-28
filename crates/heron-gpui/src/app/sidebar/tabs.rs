@@ -59,7 +59,7 @@ impl HeronApp {
             })
             .when(relations, |bar| {
                 bar.child(sidebar_mode_button(
-                    "对照",
+                    "关联",
                     "btn-sidebar-relations",
                     SidebarMode::Relations,
                     active_mode,
@@ -88,7 +88,7 @@ impl HeronApp {
             ))
             .when_some(paper_label, |bar, label| {
                 bar.child(sidebar_mode_button(
-                    if relations { "目录" } else { label },
+                    if relations { "论文" } else { label },
                     "btn-sidebar-paper",
                     SidebarMode::Paper,
                     active_mode,
@@ -163,18 +163,14 @@ fn sidebar_mode_button(
         .when(active, |button| button.bg(rgb(tokens::NAV_SELECTED)))
         .hover(|style| style.bg(rgba(design::tokens::HOVER_RGBA)))
         .cursor_pointer()
-        .text_size(px(if distribute {
-            tokens::BODY
-        } else {
-            tokens::CAPTION
-        }))
+        .text_size(px(tokens::CAPTION))
         .line_height(px(18.))
         .font_weight(if active {
             gpui::FontWeight::SEMIBOLD
         } else {
             gpui::FontWeight::NORMAL
         })
-        .text_color(rgb(if active { TEXT } else { MUTED }))
+        .text_color(rgb(if active { ACCENT } else { MUTED }))
         .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
             window.prevent_default()
         })

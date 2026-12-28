@@ -180,11 +180,23 @@ impl Default for UiSettings {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoadedUiSettings {
+    pub nav_font: u8,
     pub settings: UiSettings,
     /// Only the explicit docked layout is remembered. Compact drawers never write this.
     pub reading_sidebar_open: Option<bool>,
     /// config.json 存在但解析失败（已备份成 config.json.corrupt-*），本次按默认值显示。
     pub damaged: bool,
+}
+
+pub fn save_nav_font(data_dir: &Path, size: u8) -> Result<(), AppError> {
+    let mut config = load_config(data_dir)?;
+    if let Some(error) = config.corrupt_backup_error {
+        return Err(AppError::Io(error));
+    }
+    config
+        .map
+        .insert("navFont".into(), Value::from(size.clamp(11, 14)));
+    persist_config(data_dir, &config.map)
 }
 
 pub fn load_ui_settings(data_dir: &Path) -> Result<LoadedUiSettings, AppError> {
@@ -209,6 +221,12 @@ pub fn load_ui_settings(data_dir: &Path) -> Result<LoadedUiSettings, AppError> {
         settings.title_bar_style = style;
     }
     Ok(LoadedUiSettings {
+        nav_font: loaded
+            .map
+            .get("navFont")
+            .and_then(Value::as_u64)
+            .filter(|v| (11..=14).contains(v))
+            .unwrap_or(12) as u8,
         settings,
         reading_sidebar_open: loaded.map.get(KEY_READING_SIDEBAR).and_then(Value::as_bool),
         damaged: loaded.damaged,
@@ -268,6 +286,22 @@ mod ui_settings_tests {
         assert_eq!(loaded.settings.reduce_motion, None);
         assert!(loaded.settings.mcp_connection_allowed);
         assert_eq!(loaded.settings.title_bar_style, TitleBarStyle::Custom);
+    }
+
+    #[test]
+    fn navigation_size_round_trips_independently() {
+        let dir = tempdir().unwrap();
+        let path = dir.path();
+        assert_eq!(load_ui_settings(path).unwrap().nav_font, 12);
+        save_nav_font(path, 14).unwrap();
+        save_reading_sidebar(path, false).unwrap();
+        save_ui_settings(path, &UiSettings::default()).unwrap();
+        assert_eq!(load_ui_settings(path).unwrap().nav_font, 14);
+        save_nav_font(path, 11).unwrap();
+        assert_eq!(
+            load_ui_settings(path).unwrap().reading_sidebar_open,
+            Some(false)
+        );
     }
 
     #[test]

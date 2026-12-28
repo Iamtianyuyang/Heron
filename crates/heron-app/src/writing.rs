@@ -179,6 +179,18 @@ impl WritingContext {
         draft_from_bytes(&valid, snapshot.bytes)
     }
 
+    /// Publish a new manuscript without overwriting an existing project file.
+    pub fn create_manuscript(&self, generation: u64, text: &str) -> Result<(), AppError> {
+        self.accept_generation(generation)?;
+        if text.len() > MAX_WRITING_BYTES {
+            return Err(too_large());
+        }
+        let root = self.current_root()?;
+        let theory = inspect_theory_dir(&root, true)?
+            .ok_or_else(|| AppError::Io("无法创建 theory 目录".into()))?;
+        self.publish_new_draft(&root, &theory, &theory.join("main.tex"), text.as_bytes())
+    }
+
     /// Validates a legacy title and exclusively creates `theory/<title>.md`.
     pub fn create_draft(
         &self,

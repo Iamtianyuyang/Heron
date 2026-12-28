@@ -17,7 +17,7 @@ fn heading(text: &'static str, count: usize) -> gpui::Div {
         .child(
             div()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_size(px(tokens::TITLE))
+                .text_size(px(tokens::BODY))
                 .child(text),
         )
         .child(
@@ -49,10 +49,12 @@ fn entry(
         .gap(px(8.))
         .text_size(px(tokens::BODY))
         .text_color(rgb(TEXT))
-        .rounded(px(tokens::CONTROL_RADIUS))
+        .rounded(px(5.))
         .border_2()
         .border_color(if focused { rgb(ACCENT) } else { rgba(0) })
-        .when(selected, |item| item.bg(rgb(tokens::NAV_SELECTED)))
+        .when(selected, |item| {
+            item.bg(rgb(tokens::NAV_SELECTED)).text_color(rgb(ACCENT))
+        })
         .when(!selected, |item| {
             item.hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
         })
@@ -115,6 +117,7 @@ impl HeronApp {
                     .pb(px(4.))
                     .child(self.relation_search(cx)),
             )
+            .children(self.tex_index(cx))
             .child(
                 heading("论文段落", state.passages.len())
                     .child(div().ml_auto().child(self.canvas_sidebar_button(cx))),
@@ -239,6 +242,7 @@ impl HeronApp {
         let focused = self.sidebar.relation_focus.is_focused(window) && state.cursor == cursor;
         let identity = format!("paper-{}-{}-{id}", version.generation, version.revision);
         let button = entry(identity, format!("region-{id}"), tip, selected, focused)
+            .text_size(px(self.nav_font))
             .h(px(tokens::ROW))
             .pl(px(tokens::GRID + passage.depth as f32 * tokens::SECTION_GAP))
             .pr(px(tokens::GRID))

@@ -153,6 +153,42 @@ impl HeronApp {
             "通用",
             vec![
                 settings_row(
+                    "顶栏和侧栏字号",
+                    Some("跟随系统显示缩放，论文与代码字号保持不变".into()),
+                    div()
+                        .flex()
+                        .gap(px(2.))
+                        .children(
+                            [
+                                (11, "小", "nav-font-small"),
+                                (12, "标准", "nav-font-default"),
+                                (13, "中", "nav-font-medium"),
+                                (14, "大", "nav-font-large"),
+                            ]
+                            .into_iter()
+                            .map(|(value, label, id)| {
+                                settings_segment(
+                                    id,
+                                    label,
+                                    self.nav_font == value as f32,
+                                    move |a, cx| {
+                                        match heron_app::settings::save_nav_font(&a.data_dir, value)
+                                        {
+                                            Ok(()) => {
+                                                a.nav_font = value as f32;
+                                                a.settings_error = None
+                                            }
+                                            Err(e) => a.settings_error = Some(e.to_string()),
+                                        }
+                                        cx.notify()
+                                    },
+                                    cx,
+                                )
+                            }),
+                        )
+                        .into_any_element(),
+                ),
+                settings_row(
                     "减少动效",
                     Some("开启后界面只保留颜色变化，不做位移和缩放动画。".to_string()),
                     settings_switch(

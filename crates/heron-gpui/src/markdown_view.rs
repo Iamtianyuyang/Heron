@@ -709,7 +709,7 @@ fn render_math_nodes(nodes: &[MathNode], font_size: f32, color: u32) -> AnyEleme
         .into_any_element()
 }
 
-fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> AnyElement {
+pub(crate) fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> AnyElement {
     match node {
         MathNode::Text(text) => div()
             .font_family(math_font())
