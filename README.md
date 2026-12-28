@@ -8,7 +8,7 @@
   <a href="docs/media/flash-attention.zip?raw=true">Download the example</a>
 </p>
 
-[![From rowsum in FlashAttention to tl.sum(p, 1) on line 217. Codex proposes four links and Heron shows which variables implement the formula.](docs/media/heron-preview.gif)](docs/media/heron-demo.mp4)
+[![From rowsum in FlashAttention to tl.sum(p, 1) on line 217. Codex proposes four links and Heron shows which variables implement the formula. A LaTeX note opens below the algorithm.](docs/media/heron-preview.gif)](docs/media/heron-demo.mp4)
 
 Where does FlashAttention compute the row sum on page 5? Follow the line from `rowsum` in [Algorithm 1](examples/flash-attention/papers/flash-attention.pdf) to [`l_ij = tl.sum(p, 1)` in the Triton kernel](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217).
 
@@ -66,7 +66,7 @@ At **00:27**, follow **3** and **4** from the paper to the code. Click a number 
 
 At **00:36**, choose **批注** (Annotate) on the linked block. The note explains that [line 217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217) sums the weights in each row of the current block. Save the note and scroll the paper to see it move with the equation.
 
-At **00:40**, choose **剪开** (Cut). Move the blue line just below Algorithm 1 and click to make room for a note. Enter the LaTeX expression below, choose **渲染** (Rendered), then **保存** (Save). The note sits between the algorithm and the next paragraph. The original PDF stays intact.
+At **00:40**, choose **剪开** (Cut). Move the blue line just below Algorithm 1 and click to make room for a note. The video adds animated scissors to show where the page opens. Enter the LaTeX expression below, choose **渲染** (Rendered), then **保存** (Save). The note sits between the algorithm and the next paragraph. The original PDF stays intact.
 
 ```latex
 \text{第 10 步：逐行求和}\quad \tilde{\ell}_{ij}[r] = \sum_k \tilde{P}_{ij}[r,k]
