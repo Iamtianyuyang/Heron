@@ -3,56 +3,71 @@
 <p align="center"><strong>Trace an equation to the lines of code that implement it.</strong></p>
 
 <p align="center">
-  <a href="docs/media/heron-demo.mp4">Watch the 62-second demo</a> ·
+  <a href="docs/media/heron-demo.mp4">Watch the FlashAttention demo (1:26)</a> ·
   <a href="https://github.com/Iamtianyuyang/Heron/releases/tag/v0.0.65">Windows preview</a> ·
-  <a href="docs/media/stable-softmax.zip?raw=true">Download the example</a>
+  <a href="docs/media/flash-attention.zip?raw=true">Download the example</a>
 </p>
 
-[![Heron links the maximum shift in equation (2) to lines 12–17 of softmax.py. Open the full walkthrough.](docs/media/heron-preview.gif)](docs/media/heron-demo.mp4)
+[![Clicking numbers 1 to 4 on line 10 of FlashAttention Algorithm 1 selects the corresponding variables in the Triton kernel. Clicking 3 in the code returns to the paper.](docs/media/heron-preview.gif)](docs/media/heron-demo.mp4)
 
-The paper calls it **m**. The Python implementation calls it **`offset`**. Draw a box around the equation, select the code, and connect them. The next time you open the project, you can follow the link in either direction.
+On page 5 of [FlashAttention](examples/flash-attention/papers/flash-attention.pdf), line 10 of Algorithm 1 packs three calculations into a single step. Which line computes the row sum? Click **4** in the paper and Heron selects **`l_ij`** on [line 217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217). Click the matching number in the code to go back.
 
-Heron is a local desktop app for reading papers alongside source code and writing your own paper as you work. You can insert a mathematical note between paragraphs of a PDF or open a LaTeX manuscript, its compiled PDF, and the implementation side by side.
+Heron is a local desktop app for reading papers alongside source code. Connect a passage to an implementation, pair individual symbols with variables, and add your own LaTeX between paragraphs. When you write your own paper, keep the manuscript, compiled PDF, and code open together.
 
 [Download the full video](docs/media/heron-demo.mp4?raw=true) · 2560 × 1440 · English captions · No audio
 
-## Try it on Windows
+## Try FlashAttention on Windows
 
 1. Download the [v0.0.65 Windows x64 ZIP][windows] and extract it. This is an unsigned pre-release. Keep `heron-gpui.exe` and `heron-mcp.exe` together.
-2. Extract the [stable softmax example](docs/media/stable-softmax.zip?raw=true). If you cloned this repository, use [`examples/stable-softmax`](examples/stable-softmax) directly.
-3. Start `heron-gpui.exe`, choose **打开项目** (Open project), and select the **`stable-softmax` folder** containing `project.yaml`. The [paper](examples/stable-softmax/papers/softmax.pdf) and [Python implementation](examples/stable-softmax/code/softmax.py) open together.
+2. Extract the [FlashAttention example](docs/media/flash-attention.zip?raw=true), or use [`examples/flash-attention`](examples/flash-attention) from a checkout. It includes the paper by Dao et al., a snapshot of the [authors’ code](examples/flash-attention/code), and 23 links. You can follow the walkthrough without installing CUDA or running the kernels.
+3. Start `heron-gpui.exe`, choose **打开项目** (Open project), and select the **`flash-attention` folder** containing `project.yaml`.
 
-The desktop controls are in Chinese. The walkthrough uses a 2560 × 1440 window with **设置 → 顶栏和侧栏字号 → 小** (Settings → Top bar and sidebar font size → Small).
+The desktop controls are in Chinese. In the video, the window is 2560 × 1440 with the divider about 45% of the way across. Drag the divider until the paper and code are comfortable to read together. **设置 → 顶栏和侧栏字号 → 小** reduces the size of the navigation text.
 
 [Release notes][release] · [SHA-256 checksum][checksum] · [All releases](https://github.com/Iamtianyuyang/Heron/releases)
 
-## Follow the example
+## Follow the walkthrough
 
-### Connect the paper to Python
+### 00:03 · Compare the CUDA and Triton implementations
 
-In equation (1), evaluating `exp(1000)` directly would overflow. Equation (2) subtracts the largest score before exponentiation. Where does that happen in the code?
+In **关联** (Links), select **Online softmax 增量更新** under page 5. The same passage leads to [`softmax.h`](examples/flash-attention/code/csrc/flash_attn/src/softmax.h#L136-L167) and two ranges of the Triton kernel. Choose [`flash_attn_triton.py`, lines 211–226](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L211-L226).
 
-1. Drag a rectangle around **equation (2)**, including the definition of *m*.
-2. Select [lines 12–17](examples/stable-softmax/code/softmax.py#L12-L17) from `offset = max(scores)` through the return statement. Choose **关联代码** (Link code) in the floating menu.
-3. Follow the blue line between the two selections. Reopen the same folder and choose **关联** (Links) in the sidebar to revisit the pair.
+### 00:15 · Pair four symbols, then connect the whole line
 
-The example starts without any links so you can make the first one yourself. For a larger project with existing links, open [FlashAttention](examples/flash-attention).
+The video adds these pairs to the supplied example. On line 10 of **Algorithm 1**, draw a small box around the first symbol below, choose **绑定参数** (Bind parameter), then click the matching variable in the code. Repeat in order to get the same numbers.
 
-### Put the explanation next to the equation
+| Number | Symbol on line 10 | Triton variable | What to look for |
+| --- | --- | --- | --- |
+| 1 | $\tilde m_{ij}$ | [`m_ij` · 215](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L215) | Shift used before exponentiation |
+| 2 | $S_{ij}$ | [`qk` · 215](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L215) | Scores before applying `softmax_scale` |
+| 3 | $\tilde P_{ij}$ | [`p` · 216](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L216) | Exponential weights |
+| 4 | $\tilde \ell_{ij}$ | [`l_ij` · 217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L217) | Row sums of those weights |
 
-Choose **剪开** (Cut) and click just below equation (2). The page opens a space for your note. Enter this LaTeX expression directly in the gap.
+Now box **all of line 10**, select [lines 215–217](examples/flash-attention/code/flash_attn/flash_attn_triton.py#L215-L217), and choose **关联代码** (Link code). Heron aligns the blocks and groups the four numbers beside the equation.
+
+### 00:38 · Jump between the paper and the kernel
+
+Click **1**, **2**, **3**, and **4** beside the paper to follow each pair. Click **3** beside the code to find the corresponding weights in the paper.
+
+![FlashAttention page 5 in Heron, with the four numbered pairs and the connection to the forward kernel](docs/media/flash-attention.png)
+
+The pairs help you compare the two formulations. For example, the paper takes a row maximum over the current block. The Triton code on line 215 also takes `lse_i` into account when choosing its shift.
+
+### 00:55 · Add a note without changing the PDF
+
+Choose **剪开** (Cut) and click just below Algorithm 1. To spell out the row sum for one row, enter this LaTeX in the gap.
 
 ```latex
-\max_i (x_i-m) = 0 \qquad e^{x_i-m} \leq 1
+\ell_{ij} = \sum_k e^{s_k - m_{ij}}
 ```
 
-Choose **LaTeX**, **渲染** (Rendered), or **两者** (Both), then **保存** (Save). Use **原文** (Original) to compare the page with and without your insertion. The PDF file stays unchanged.
+Choose **LaTeX**, **渲染** (Rendered), or **两者** (Both), then **保存** (Save). Reopen the same folder to revisit the link. Use **原文** (Original) to compare the page with and without your insertion.
 
-To check the result, run `python examples/stable-softmax/code/softmax.py` from the repository root with Python 3. The script checks that `[1000, 1001, 1002]` and `[-2, -1, 0]` give the same probabilities and prints `[0.09, 0.245, 0.665]`.
+## Write your own paper
 
-### Write the paper alongside the implementation
+For a separate, editable example, open [Stable Softmax](examples/stable-softmax) ([download ZIP](docs/media/stable-softmax.zip?raw=true)). It includes a [one-page manuscript](examples/stable-softmax/theory/main.tex), the [PDF](examples/stable-softmax/papers/softmax.pdf), and a [runnable Python example](examples/stable-softmax/code/softmax.py).
 
-Open **LaTeX**, choose **三栏** (Three columns), then **编译** (Compile). The example includes the [source of the paper](examples/stable-softmax/theory/main.tex). Edit the manuscript on the left, check the typeset result in the middle, and keep the Python implementation on the right. You can also link a selection in the LaTeX source to code.
+Choose **LaTeX → 三栏** (Three columns), then **编译** (Compile). Edit the manuscript on the left, check the typeset result in the middle, and keep Python on the right. You can also link a selection in the LaTeX source to code.
 
 ![Heron showing theory/main.tex, its compiled one-page PDF, and softmax.py in three columns](docs/media/heron-latex.png)
 
