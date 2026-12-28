@@ -66,14 +66,15 @@ impl ReadingPair {
 
 impl HeronApp {
     pub(in crate::app) fn panel_gesture_active(&self) -> bool {
-        self.sticky_pressed()
+        self.tex.dragging_columns()
+            || self.sticky_pressed()
             || self.paper_gesture_active()
             || self.pressing_split()
             || self.sidebar.resizing()
             || self.editor_selecting
     }
 
-    pub(super) fn guard_panel_toggle(&mut self, cx: &mut Context<Self>) -> bool {
+    pub(in crate::app) fn guard_panel_toggle(&mut self, cx: &mut Context<Self>) -> bool {
         self.panel_gesture_active()
             || self.canvas.note_marked_range.is_some()
             || self.outline_marked_text_range().is_some()

@@ -5,6 +5,8 @@ use gpui_component::input::{Editor, EditorState};
 use heron_app::{StickyAnchor, StickyChange, StickyNote, WritingContext};
 use serde::{Deserialize, Serialize};
 
+mod columns;
+mod formula;
 mod inserts;
 mod links;
 mod manuscript;
@@ -19,6 +21,8 @@ const TEMPLATE: &str =
 #[derive(Default)]
 pub(super) struct Desk {
     pub(super) open: bool,
+    columns: columns::Columns,
+    widths: Option<columns::Widths>,
     discard: bool,
     pending_path: Option<String>,
     draft: Option<Manuscript>,
@@ -29,6 +33,8 @@ pub(super) struct Desk {
     cutting: bool,
     moving: Option<String>,
     folded: HashSet<String>,
+    standalone_width: Pixels,
+    actual_size: std::collections::HashMap<String, ScrollHandle>,
     hidden: bool,
     insert: Option<Insert>,
     scroll: ScrollHandle,
@@ -96,6 +102,7 @@ struct Preview {
     pdf: Arc<PdfDocument>,
     image: Arc<RenderImage>,
     page: usize,
+    zoom: f32,
     spot: Option<heron_app::latex::Location>,
     scroll: ScrollHandle,
 }
@@ -290,6 +297,12 @@ impl HeronApp {
         if self.center_view != CenterView::Document || self.search_open || self.shell_menu_open() {
             return;
         }
+        if e.keystroke.key == "escape" && self.tex.dragging_columns() {
+            self.tex.columns.cancel();
+            cx.notify();
+            cx.stop_propagation();
+            return;
+        }
         if e.keystroke.key == "escape"
             && self.tex.pair.is_none()
             && !self.tex.saving
@@ -376,10 +389,31 @@ impl HeronApp {
                 ))
             }
         }
+        if self.tex.open && self.reading_pair.is_some() {
+            for (enabled, id, label) in [(false, "tex-stack", "上下"), (true, "tex-three", "三栏")]
+            {
+                bar = bar.child(tool(
+                    id,
+                    label,
+                    self.tex.columns.enabled == enabled,
+                    cx,
+                    move |a, _, cx| {
+                        if a.guard_panel_toggle(cx) {
+                            return;
+                        }
+                        a.tex.columns.enabled = enabled;
+                        if enabled {
+                            a.reveal_pair_side(true, cx);
+                        }
+                        cx.notify();
+                    },
+                ))
+            }
+        }
         bar.child(tool(
             "tex-writing",
             "LaTeX",
-            self.tex.open,
+            self.tex.open && self.reading_pair.is_none(),
             cx,
             |a, w, cx| {
                 if a.tex.open {

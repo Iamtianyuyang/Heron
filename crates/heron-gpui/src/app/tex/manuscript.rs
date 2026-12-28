@@ -69,6 +69,7 @@ impl HeronApp {
             self.tex.preview = None;
             self.tex.error = None;
         }
+        self.reveal_pair_side(false, cx);
         self.tex.open = true;
         self.tex.discard = false;
         self.tex.cutting = false;
@@ -80,6 +81,8 @@ impl HeronApp {
         cx.notify()
     }
     pub(super) fn close_tex(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.tex.columns.cancel();
+        self.tex.widths = None;
         self.tex.open = false;
         self.tex.discard = false;
         self.tex.pair = None;
@@ -168,6 +171,7 @@ impl HeronApp {
                             pdf,
                             image,
                             page: 0,
+                            zoom: app.tex.preview.as_ref().map_or(1., |p| p.zoom),
                             spot: None,
                             scroll: ScrollHandle::new(),
                         })
@@ -244,7 +248,8 @@ impl HeronApp {
                         let y = spot.map_or(0., |pos| pos.y / p.pdf.pages()[target].width);
                         p.scroll.set_offset(gpui::point(
                             px(0.),
-                            (viewport.height * 0.4 - viewport.width * y).min(px(0.)),
+                            (viewport.height * 0.4 - (viewport.width - px(20.)) * p.zoom * y)
+                                .min(px(0.)),
                         ));
                         if let Some(range) = back.and_then(|n| range_for(&p.text, n)) {
                             d.field
@@ -265,7 +270,8 @@ impl HeronApp {
         };
         let text = d.field.text(cx);
         let dirty = d.original != text || d.file.is_none();
-        let mut panel = div()
+        let triple = self.tex.widths;
+        let panel = div()
             .flex_1()
             .min_h(px(0.))
             .flex()
@@ -356,16 +362,44 @@ impl HeronApp {
                         })),
                 )
             })
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .overflow_hidden()
-                    .child(d.field.view("LaTeX 手稿")),
-            )
-            .children(self.tex_targets(cx));
+            .when(
+                self.tex.columns.enabled && triple.is_none() && self.reading_pair.is_some(),
+                |panel| panel.child(row().child("空间不足，暂时上下排列")),
+            );
+        let editor = div()
+            .debug_selector(|| "tex-source-pane".into())
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .overflow_hidden()
+            .when_some(triple, |b, t| b.flex_none().w(t.source).h_full())
+            .when(triple.is_none(), |b| b.flex_1().w_full())
+            .child(d.field.view("LaTeX 手稿"));
+        let mut body = div()
+            .flex()
+            .flex_1()
+            .min_h(px(0.))
+            .w_full()
+            .overflow_hidden()
+            .when(triple.is_none(), |b| b.flex_col())
+            .child(editor);
+        let mut preview = div()
+            .debug_selector(|| "tex-pdf-pane".into())
+            .flex()
+            .flex_col()
+            .min_h(px(0.))
+            .min_w(px(0.))
+            .overflow_hidden()
+            .when(triple.is_some() || self.tex.preview.is_some(), |p| {
+                p.flex_1()
+            })
+            .when(triple.is_some(), |p| {
+                p.h_full().border_l_1().border_color(rgb(BORDER))
+            })
+            .when(triple.is_none(), |p| {
+                p.w_full().border_t_1().border_color(rgb(BORDER))
+            });
         if let Some(e) = &self.tex.error {
-            panel = panel.child(row().text_color(rgb(tokens::DANGER)).child(e.clone()))
+            preview = preview.child(row().text_color(rgb(tokens::DANGER)).child(e.clone()))
         }
         if let Some(p) = &self.tex.preview {
             let count = p.pdf.page_count();
@@ -374,7 +408,7 @@ impl HeronApp {
             let info = p.pdf.pages()[index];
             let image = div()
                 .relative()
-                .w_full()
+                .w(relative(p.zoom))
                 .aspect_ratio(info.width / info.height)
                 .bg(rgb(PANEL))
                 .child(
@@ -430,9 +464,10 @@ impl HeronApp {
                         .size_full(),
                     )
                 });
-            panel = panel
+            preview = preview
                 .child(
                     row()
+                        .flex_wrap()
                         .bg(rgb(tokens::SIDEBAR))
                         .child(if stale {
                             "PDF 已过期"
@@ -452,7 +487,46 @@ impl HeronApp {
                             b.child(tool("tex-next", "›", false, cx, move |a, _, cx| {
                                 a.navigate_tex(index + 1, None, false, cx)
                             }))
-                        }),
+                        })
+                        .child(div().flex_1())
+                        .children(
+                            [
+                                ("tex-smaller", "−".to_string(), -0.25),
+                                (
+                                    "tex-fit",
+                                    if p.zoom == 1. {
+                                        "适宽".into()
+                                    } else {
+                                        format!("{:.0}%", p.zoom * 100.)
+                                    },
+                                    0.,
+                                ),
+                                ("tex-larger", "＋".to_string(), 0.25),
+                            ]
+                            .into_iter()
+                            .map(|(id, label, change)| {
+                                tool(id, label, false, cx, move |a, _, cx| {
+                                    if let Some(p) = &mut a.tex.preview {
+                                        let old = p.zoom;
+                                        p.zoom = if change == 0. {
+                                            1.
+                                        } else {
+                                            (p.zoom + change).clamp(1., 3.)
+                                        };
+                                        let off = p.scroll.offset();
+                                        p.scroll.set_offset(point(
+                                            if p.zoom == 1. {
+                                                px(0.)
+                                            } else {
+                                                off.x * (p.zoom / old)
+                                            },
+                                            off.y * (p.zoom / old),
+                                        ));
+                                        cx.notify()
+                                    }
+                                })
+                            }),
+                        ),
                 )
                 .child(
                     div()
@@ -460,18 +534,41 @@ impl HeronApp {
                         .track_scroll(&p.scroll)
                         .flex_1()
                         .min_h(px(0.))
-                        .overflow_y_scroll()
+                        .overflow_scroll()
                         .bg(rgb(tokens::PAPER_DESK))
                         .p(px(10.))
                         .child(image),
                 )
         } else {
-            panel = panel.child(
-                row()
-                    .bg(rgb(tokens::SIDEBAR))
-                    .child("单文件预览 · 仅编译可信手稿，使用本机 TeX"),
-            )
+            preview = preview
+                .bg(rgb(tokens::PAPER_DESK))
+                .child(
+                    row()
+                        .flex_wrap()
+                        .bg(rgb(tokens::SIDEBAR))
+                        .child("单文件预览 · 仅编译可信手稿，使用本机 TeX"),
+                )
+                .when(triple.is_some(), |b| {
+                    b.child(
+                        div()
+                            .flex_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(MUTED))
+                            .child(if self.tex.running {
+                                "正在编译…"
+                            } else {
+                                "编译后在这里查看 PDF"
+                            }),
+                    )
+                })
         }
-        panel.into_any_element()
+        body = body.child(preview);
+        panel
+            .child(body)
+            .children(self.tex_targets(cx))
+            .into_any_element()
     }
 }

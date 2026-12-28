@@ -11,37 +11,6 @@ fn position(anchor: &StickyAnchor) -> u32 {
         _ => 0,
     }
 }
-fn preview(text: &str) -> AnyElement {
-    if text.trim().is_empty() {
-        return div()
-            .text_color(rgb(MUTED))
-            .child("输入 LaTeX 公式即可预览")
-            .into_any_element();
-    }
-    let formula = heron_markdown::MathFormula::parse(text, true);
-    if !formula.is_valid() {
-        return div()
-            .w_full()
-            .text_color(rgb(tokens::WARN))
-            .child(format!("未完整解析 · {}", formula.fallback_text))
-            .into_any_element();
-    }
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .justify_center()
-        .gap(px(2.))
-        .w_full()
-        .children(
-            formula
-                .layout
-                .nodes
-                .iter()
-                .map(|node| crate::markdown_view::render_math_node(node, 17., 0x174e4a)),
-        )
-        .into_any_element()
-}
 impl HeronApp {
     // Prefer the nearest line gap on text PDFs. Scanned pages keep the exact pointer position.
     fn cut_position(&self, start: u32, end: u32, part: f32) -> u32 {
@@ -160,6 +129,7 @@ impl HeronApp {
             ),
             _ => (None, String::new(), Mode::Both, vec![]),
         };
+        self.tex.actual_size.remove("");
         let field = Field::new(original.clone(), false, w, cx);
         field.focus(w, cx);
         self.tex.cutting = false;
@@ -213,7 +183,13 @@ impl HeronApp {
         };
         self.write_tex(change, d.stamp.clone(), true, cx)
     }
-    fn insert_card(&self, hit: Hit, editing: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn insert_card(
+        &self,
+        hit: Hit,
+        editing: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let Record::Formula {
             text,
             mode,
@@ -223,6 +199,12 @@ impl HeronApp {
             return div().into_any_element();
         };
         let id = hit.id.clone();
+        let pane_width = self
+            .reading_pair
+            .as_ref()
+            .map_or(self.tex.standalone_width, |p| p.paper_pane_width());
+        // Page padding, card padding and a small rounding allowance at fractional DPI.
+        let available = (pane_width - px(24. + 28. + 4.)).max(px(100.));
         let folded = !editing && self.tex.folded.contains(&id);
         let mut header = row()
             .px(px(0.))
@@ -363,7 +345,7 @@ impl HeronApp {
         if !folded {
             if *mode != Mode::Rendered {
                 if let Some(d) = self.tex.insert.as_ref().filter(|_| editing) {
-                    let width = f32::from(self.tex.scroll.bounds().size.width).max(250.) - 72.;
+                    let width = f32::from(available) - 20.;
                     let rows = text
                         .lines()
                         .map(|s| {
@@ -395,7 +377,14 @@ impl HeronApp {
                 }
             }
             if *mode != Mode::Source {
-                card = card.child(preview(text))
+                card = card.child(super::formula::preview(
+                    text,
+                    available,
+                    &id,
+                    self.tex.actual_size.get(&id).cloned(),
+                    window,
+                    cx,
+                ))
             }
         }
         if editing {
@@ -597,6 +586,7 @@ impl HeronApp {
         &self,
         pdf: &PdfViewerState,
         image: &Arc<RenderImage>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         if self.tex.hidden && !self.tex.cutting {
@@ -635,13 +625,37 @@ impl HeronApp {
         let info = pdf.document.pages()[pdf.current_page];
         let aspect = info.width / info.height;
         let mut stack = div().w_full().flex().flex_col().bg(rgb(PANEL));
+        // A standalone document has no paired split geometry. Recompute using its
+        // measured paper area after the first frame and after a sidebar resize.
+        if self.reading_pair.is_none() {
+            let prev = self.tex.standalone_width;
+            let entity = cx.entity();
+            stack = stack.child(
+                gpui::canvas(
+                    move |b, w, _| {
+                        if (b.size.width + px(24.) - prev).abs() > px(1.) {
+                            let entity = entity.clone();
+                            w.on_next_frame(move |_, cx| {
+                                entity.update(cx, |a, cx| {
+                                    a.tex.standalone_width = b.size.width + px(24.);
+                                    cx.notify()
+                                })
+                            });
+                        }
+                    },
+                    |_, _, _, _| (),
+                )
+                .w_full()
+                .h(px(0.)),
+            );
+        }
         let mut start = 0;
         for (hit, editing) in items {
             let y = position(&hit.anchor);
             if y > start {
                 stack = stack.child(self.paper_slice(image, aspect, start, y, cx))
             }
-            stack = stack.child(self.insert_card(hit, editing, cx));
+            stack = stack.child(self.insert_card(hit, editing, window, cx));
             start = y;
         }
         if start < 1_000_000 {

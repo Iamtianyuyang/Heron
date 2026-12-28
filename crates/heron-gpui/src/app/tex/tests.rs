@@ -123,3 +123,124 @@ fn insert_and_manuscript_share_code_without_mutating_the_paper(cx: &mut TestAppC
     app.read_with(&*v, |a, _| assert_eq!(a.records().count(), 2));
     assert_eq!(fs::read(&path).unwrap(), paper);
 }
+
+#[gpui::test]
+fn three_columns_resize_and_preserve_reading_layout(cx: &mut TestAppContext) {
+    let f = setup_pdf_project(false);
+    let (app, v) = cx.add_window_view(move |_, cx| {
+        let mut a = HeronApp::new(None, f.data, cx);
+        a.initial_document = Some("papers/fixture.pdf".into());
+        a.load_project(f.project, cx);
+        a
+    });
+    v.simulate_resize(size(px(1600.), px(960.)));
+    pump_visual_until(v, &app, |a| {
+        a.document
+            .as_ref()
+            .and_then(|d| d.pdf.as_ref())
+            .is_some_and(|p| p.pages.contains_key(&p.current_page))
+    });
+    app.update_in(v, |a, w, cx| {
+        if a.reading_pair.is_none() {
+            a.open_paired_source("src/train.py", Some(2), w, cx);
+        }
+    });
+    v.run_until_parked();
+    let old = v.debug_bounds("desk-split").unwrap();
+    click(v, "tex-writing");
+    let field = app.read_with(&*v, |a, _| {
+        a.tex.draft.as_ref().unwrap().field.state.clone()
+    });
+    click(v, "tex-three");
+    v.run_until_parked();
+    let source = v.debug_bounds("tex-source-pane").unwrap();
+    let pdf = v.debug_bounds("tex-pdf-pane").unwrap();
+    assert!(source.right() <= pdf.left() + px(1.) && source.top() == pdf.top());
+    for id in ["tex-divider", "tex-code-divider"] {
+        let origin = v.debug_bounds(id).unwrap().center();
+        let target = origin + point(px(42.), px(0.));
+        v.simulate_mouse_down(origin, MouseButton::Left, gpui::Modifiers::none());
+        v.simulate_mouse_move(target, MouseButton::Left, gpui::Modifiers::none());
+        v.simulate_mouse_up(target, MouseButton::Left, gpui::Modifiers::none());
+        v.run_until_parked();
+        assert!(
+            (v.debug_bounds(id).unwrap().center().x - target.x).abs() < px(2.),
+            "{id}"
+        );
+    }
+    let resized = v.debug_bounds("tex-source-pane").unwrap();
+    v.simulate_resize(size(px(897.), px(680.)));
+    v.run_until_parked();
+    assert!(v.debug_bounds("tex-divider").is_none());
+    v.simulate_resize(size(px(1600.), px(960.)));
+    v.run_until_parked();
+    assert_eq!(v.debug_bounds("tex-source-pane").unwrap(), resized);
+    click(v, "tex-stack");
+    assert!(v.debug_bounds("tex-divider").is_none());
+    click(v, "tex-three");
+    assert_eq!(v.debug_bounds("tex-source-pane").unwrap(), resized);
+    app.read_with(&*v, |a, _| {
+        assert_eq!(a.tex.draft.as_ref().unwrap().field.state, field)
+    });
+    click(v, "tex-close");
+    v.run_until_parked();
+    assert_eq!(v.debug_bounds("desk-split").unwrap(), old);
+}
+
+#[gpui::test]
+fn oversized_atoms_fit_without_changing_the_insert(cx: &mut TestAppContext) {
+    let f = setup_pdf_project(false);
+    let (app, v) = cx.add_window_view(move |_, cx| {
+        let mut a = HeronApp::new(None, f.data, cx);
+        a.initial_document = Some("papers/fixture.pdf".into());
+        a.load_project(f.project, cx);
+        a
+    });
+    v.simulate_resize(size(px(960.), px(640.)));
+    pump_visual_until(v, &app, |a| {
+        a.document
+            .as_ref()
+            .and_then(|d| d.pdf.as_ref())
+            .is_some_and(|p| p.pages.contains_key(&p.current_page))
+    });
+    app.update_in(v, |a, w, cx| {
+        if a.reading_pair.is_none() {
+            a.open_paired_source("src/train.py", Some(2), w, cx);
+        }
+        a.begin_insert(a.page_anchor(230_000).unwrap(), None, w, cx);
+    });
+    for formula in [
+        format!(r"\frac{{{}z}}{{b}}", "a+b+".repeat(32)),
+        format!(r"\sqrt{{{}z}}", "a+b+".repeat(32)),
+        format!(
+            r"\begin{{bmatrix}}{}x\\{}y\end{{bmatrix}}",
+            "12345678&".repeat(14),
+            "12345678&".repeat(14)
+        ),
+    ] {
+        app.update_in(v, |a, w, cx| {
+            a.tex.insert.as_mut().unwrap().field = Field::new(formula.clone(), false, w, cx);
+            cx.notify();
+        });
+        v.run_until_parked();
+        assert!(v.debug_bounds("tex-scale-").is_some(), "{formula}");
+        let viewport = v.debug_bounds("tex-math-viewport").unwrap();
+        let atom = v.debug_bounds("tex-wide-atom").unwrap();
+        assert!(
+            atom.left() >= viewport.left() - px(1.) && atom.right() <= viewport.right() + px(1.),
+            "{atom:?} outside {viewport:?}"
+        );
+        click(v, "tex-scale-");
+        let original = v.debug_bounds("tex-wide-atom").unwrap();
+        assert!(
+            original.size.width > viewport.size.width
+                && original.left() >= viewport.left() - px(1.)
+        );
+        click(v, "tex-math-next-");
+        app.read_with(&*v, |a, cx| {
+            assert!(a.tex.actual_size[""].offset().x < px(0.));
+            assert_eq!(a.tex.insert.as_ref().unwrap().field.text(cx), formula);
+        });
+        click(v, "tex-scale-");
+    }
+}

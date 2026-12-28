@@ -677,3 +677,27 @@ fn math_prescan_protects_code_and_respects_container_boundaries() {
     assert!(display[1].is_valid(), "{:?}", display[1].diagnostics);
     assert!(display[1].fallback_text.contains("1/2") || display[1].fallback_text.contains("1"));
 }
+
+#[test]
+fn matrix_cells_preserve_nested_math_and_reject_bad_boundaries() {
+    use heron_markdown::{MathFormula, MathNode};
+    let f = MathFormula::parse(
+        r"\begin{bmatrix}\frac{a}{b}&\sqrt{x}\\c&\begin{pmatrix}x&y\end{pmatrix}\\\end{bmatrix}",
+        true,
+    );
+    assert!(f.is_valid(), "{:?}", f.diagnostics);
+    let MathNode::Matrix { rows, .. } = &f.layout.nodes[0] else {
+        panic!()
+    };
+    assert_eq!((rows.len(), rows[0].len()), (2, 2));
+    assert_eq!(f.fallback_text, "[(a)/(b) √(x)\nc (x y)]");
+    for bad in [
+        r"\begin{matrix}x",
+        r"\begin{bmatrix}1\end{pmatrix}",
+        r"\begin{vmatrix}\end{vmatrix}",
+    ] {
+        assert!(!MathFormula::parse(bad, true).is_valid());
+    }
+    let huge = format!("\\begin{{matrix}}{}\\end{{matrix}}", "x&".repeat(150));
+    assert!(!MathFormula::parse(&huge, true).is_valid());
+}

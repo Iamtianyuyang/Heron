@@ -40,9 +40,17 @@ impl HeronApp {
             return div().into_any_element();
         };
         pair.split.geometry = geometry;
-        let columns = pair
+        let mut columns = pair
             .split
             .columns(session.split_layout(), self.editor_focus.is_focused(window));
+        let triple = self
+            .tex
+            .resolve_columns(geometry.width)
+            .filter(|_| columns.hidden.is_none());
+        self.tex.set_columns(triple);
+        if let Some(widths) = triple {
+            columns.paper = widths.pair;
+        }
         let paper_width = if columns.hidden.is_none() {
             columns.paper - px(1.)
         } else {
@@ -89,7 +97,11 @@ impl HeronApp {
         } else {
             workspace = workspace.child(self.render_source_pane(cx));
         }
-        if columns.hidden.is_none() {
+        if let Some(widths) = triple {
+            workspace = workspace
+                .children(self.render_pair_wires(cx))
+                .child(self.tex_dividers(widths, geometry.left, cx));
+        } else if columns.hidden.is_none() {
             let entity = cx.entity();
             workspace = workspace
                 .child(split.handle(columns.paper, window, cx))

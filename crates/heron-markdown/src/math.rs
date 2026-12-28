@@ -54,6 +54,11 @@ impl MathLayout {
 pub enum MathNode {
     Text(String),
     Row(Vec<MathNode>),
+    Matrix {
+        left: char,
+        right: char,
+        rows: Vec<Vec<MathNode>>,
+    },
     Styled {
         style: MathStyle,
         body: Vec<MathNode>,
@@ -159,6 +164,7 @@ pub enum MathDiagnosticKind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum StopMode {
     Root,
+    Cell,
     Brace,
     Bracket,
     Right,
@@ -227,10 +233,18 @@ impl MathParser {
                         "\\left 缺少匹配的 \\right",
                         Some("left".to_string()),
                     ),
-                    StopMode::Root => {}
+                    StopMode::Root | StopMode::Cell => {}
                 }
                 break;
             };
+            if stop == StopMode::Cell
+                && (current == '&'
+                    || (current == '\\'
+                        && (self.characters.get(self.index + 1) == Some(&'\\')
+                            || self.peek_command() == Some("end"))))
+            {
+                break;
+            }
             if current == '}' {
                 self.index += 1;
                 if stop == StopMode::Brace {
@@ -474,6 +488,32 @@ impl MathParser {
             "thinspace" => MathNode::Space { em_hundredths: 17 },
             "begin" | "end" => {
                 let environment = self.parse_raw_text_argument();
+                if name == "begin" {
+                    let fences = match environment.as_str() {
+                        "matrix" => Some((' ', ' ')),
+                        "pmatrix" => Some(('(', ')')),
+                        "bmatrix" => Some(('[', ']')),
+                        "Bmatrix" => Some(('{', '}')),
+                        "vmatrix" => Some(('|', '|')),
+                        "Vmatrix" => Some(('‖', '‖')),
+                        _ => None,
+                    };
+                    if let Some((left, right)) = fences {
+                        if self.depth >= MAX_MATH_DEPTH {
+                            self.diagnostic(
+                                MathDiagnosticKind::TooDeep,
+                                "矩阵嵌套超过安全上限",
+                                None,
+                            );
+                            self.stopped_for_complexity = true;
+                            return MathNode::Row(Vec::new());
+                        }
+                        self.depth += 1;
+                        let rows = self.parse_matrix(&environment);
+                        self.depth -= 1;
+                        return MathNode::Matrix { left, right, rows };
+                    }
+                }
                 self.diagnostic(
                     MathDiagnosticKind::UnsupportedEnvironment,
                     format!("原生公式暂不支持环境 `{environment}`"),
@@ -507,6 +547,60 @@ impl MathParser {
                 }
             }
         }
+    }
+
+    // Reuse this parser so nested groups and matrices own their separators
+    // and the document-wide depth and token limits still apply.
+    fn parse_matrix(&mut self, name: &str) -> Vec<Vec<MathNode>> {
+        let mut rows = Vec::new();
+        let mut row = Vec::new();
+        let mut cols = 0;
+        loop {
+            let nodes = self.parse_sequence(StopMode::Cell).nodes;
+            if self.stopped_for_complexity {
+                return rows;
+            }
+            let end = self.peek_command() == Some("end");
+            if !end || !nodes.is_empty() || !row.is_empty() {
+                row.push(self.row_node(nodes));
+                cols = cols.max(row.len());
+                if cols > 128 || cols * (rows.len() + 1) > 4096 {
+                    self.diagnostic(MathDiagnosticKind::TooComplex, "矩阵超出单元格上限", None);
+                    self.stopped_for_complexity = true;
+                    return Vec::new();
+                }
+            }
+            if self.characters.get(self.index) == Some(&'&') {
+                self.index += 1;
+                continue;
+            }
+            if !row.is_empty() {
+                rows.push(std::mem::take(&mut row));
+            }
+            if end {
+                self.index += 4;
+                if self.parse_raw_text_argument() != name {
+                    self.diagnostic(
+                        MathDiagnosticKind::UnbalancedGroup,
+                        "矩阵结束标记不匹配",
+                        None,
+                    );
+                }
+                break;
+            }
+            if self.index == self.characters.len() {
+                self.diagnostic(MathDiagnosticKind::UnbalancedGroup, "矩阵没有闭合", None);
+                break;
+            }
+            self.index += 2;
+        }
+        if rows.is_empty() {
+            self.diagnostic(MathDiagnosticKind::Empty, "空矩阵", None);
+        }
+        for row in &mut rows {
+            row.resize_with(cols, || MathNode::Row(vec![]));
+        }
+        rows
     }
 
     fn styled_argument(&mut self, style: MathStyle) -> MathNode {
@@ -694,10 +788,10 @@ impl MathParser {
             return None;
         }
         let name: String = self.characters[self.index + 1..end].iter().collect();
-        if name == "right" {
-            Some("right")
-        } else {
-            None
+        match name.as_str() {
+            "right" => Some("right"),
+            "end" => Some("end"),
+            _ => None,
         }
     }
 
@@ -779,6 +873,25 @@ fn nodes_plain_text(nodes: &[MathNode]) -> String {
         match node {
             MathNode::Text(text) => output.push_str(text),
             MathNode::Row(body) => output.push_str(&nodes_plain_text(body)),
+            MathNode::Matrix { left, right, rows } => {
+                if *left != ' ' {
+                    output.push(*left);
+                }
+                for (i, row) in rows.iter().enumerate() {
+                    if i > 0 {
+                        output.push('\n');
+                    }
+                    for (j, cell) in row.iter().enumerate() {
+                        if j > 0 {
+                            output.push(' ');
+                        }
+                        output.push_str(&nodes_plain_text(std::slice::from_ref(cell)));
+                    }
+                }
+                if *right != ' ' {
+                    output.push(*right);
+                }
+            }
             MathNode::Styled { body, .. } => output.push_str(&nodes_plain_text(body)),
             MathNode::Fraction {
                 numerator,

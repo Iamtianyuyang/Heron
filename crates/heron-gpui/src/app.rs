@@ -5376,7 +5376,7 @@ impl HeronApp {
         } else if self.tex.open && self.center_view == CenterView::Document {
             self.tex_view(cx)
         } else if document.is_pdf {
-            self.render_pdf_document(cx)
+            self.render_pdf_document(window, cx)
         } else if let Some(error) = &document.error {
             div()
                 .flex_1()
@@ -5780,7 +5780,7 @@ impl HeronApp {
             .into_any_element()
     }
 
-    fn render_pdf_document(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_pdf_document(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(document) = &self.document else {
             return div().into_any_element();
         };
@@ -5800,7 +5800,7 @@ impl HeronApp {
         };
         let current_page = pdf.current_page;
         let page_content = if let Some(image) = pdf.pages.get(&current_page) {
-            if let Some(view) = self.tex_paper(pdf, image, cx) {
+            if let Some(view) = self.tex_paper(pdf, image, window, cx) {
                 return view;
             }
             let framed = pdf.linked_page == Some(current_page)

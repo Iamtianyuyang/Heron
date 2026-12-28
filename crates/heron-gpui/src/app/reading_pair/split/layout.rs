@@ -136,6 +136,9 @@ impl Geometry {
 }
 
 impl ReadingPair {
+    pub(in crate::app) fn paper_pane_width(&self) -> Pixels {
+        self.split.paper_width
+    }
     pub(in crate::app) fn navigation_width(&self) -> Pixels {
         self.split.geometry.left
     }

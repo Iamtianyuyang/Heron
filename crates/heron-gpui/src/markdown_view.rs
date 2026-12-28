@@ -697,7 +697,7 @@ fn render_math_nodes(nodes: &[MathNode], font_size: f32, color: u32) -> AnyEleme
         .flex()
         .flex_row()
         .items_center()
-        .gap(px(1.))
+        .gap(px(font_size / 17.))
         .font_family(math_font())
         .text_size(px(font_size))
         .text_color(rgb(color))
@@ -718,6 +718,36 @@ pub(crate) fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> A
             .child(text.clone())
             .into_any_element(),
         MathNode::Row(nodes) => render_math_nodes(nodes, font_size, color),
+        MathNode::Matrix { left, right, rows } => {
+            let cols = rows.first().map_or(1, |row| row.len().max(1)) as u16;
+            let cells = div()
+                .grid()
+                .grid_cols_max_content(cols)
+                .gap_x(px(font_size * 0.6))
+                .gap_y(px(font_size * 0.18))
+                .children(rows.iter().flatten().map(|cell| {
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(render_math_node(cell, font_size, color))
+                }));
+            let fence = |ch: char| {
+                div()
+                    .font_family(math_font())
+                    .text_color(rgb(color))
+                    .text_size(px(font_size * (rows.len() as f32 * 0.8).clamp(1.15, 3.)))
+                    .child(ch.to_string())
+            };
+            div()
+                .flex()
+                .items_center()
+                .gap(px(font_size * 0.14))
+                .when(*left != ' ', |b| b.child(fence(*left)))
+                .child(cells)
+                .when(*right != ' ', |b| b.child(fence(*right)))
+                .into_any_element()
+        }
         MathNode::Styled { style, body } => {
             let content = render_math_nodes(body, font_size, color);
             match style {
@@ -746,8 +776,8 @@ pub(crate) fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> A
                 .flex()
                 .flex_col()
                 .items_center()
-                .gap(px(1.))
-                .mx(px(2.))
+                .gap(px(font_size / 17.))
+                .mx(px(font_size / 8.5))
                 .child(render_math_nodes(numerator, font_size * factor, color))
                 .child(
                     div()
@@ -764,7 +794,7 @@ pub(crate) fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> A
                 .flex()
                 .flex_row()
                 .items_start()
-                .gap(px(1.))
+                .gap(px(font_size / 17.))
                 .font_family(math_font())
                 .text_size(px(font_size))
                 .text_color(rgb(color));
@@ -782,7 +812,7 @@ pub(crate) fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> A
                     .border_t_1()
                     .border_color(rgb(color))
                     .pt(px(1.))
-                    .px_1()
+                    .px(px(font_size * 0.23))
                     .child(render_math_nodes(body, font_size, color)),
             );
             root.into_any_element()
@@ -813,7 +843,7 @@ pub(crate) fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> A
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(1.))
+            .gap(px(font_size / 17.))
             .child(
                 div()
                     .font_family(math_font())
