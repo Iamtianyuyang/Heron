@@ -45,7 +45,7 @@ fn margin_drag_clamps_and_preserves_page_coordinates() {
 }
 
 #[gpui::test]
-fn narrow_margin_preview_keeps_the_complete_note_one_click_away(cx: &mut TestAppContext) {
+fn narrow_margin_shows_the_complete_note_before_editing(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view) =
         cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
@@ -63,7 +63,8 @@ fn narrow_margin_preview_keeps_the_complete_note_one_click_away(cx: &mut TestApp
     click(view, "desk-note-save");
     let id = app.read_with(&*view, |app, _| {
         let layout = app.margin_layout().unwrap();
-        assert_eq!(&*layout.cards[0].note, "第一行对照调用\n第二行检查参数…");
+        assert_eq!(&*layout.cards[0].note, note);
+        assert!(layout.cards[0].height >= layout.cards[0].line * 3.);
         layout.cards[0].id.clone()
     });
     let card = Box::leak(format!("paper-note-{id}").into_boxed_str());
@@ -107,7 +108,7 @@ fn zoomed_margin_fits_without_rewriting_or_losing_an_offscreen_release(cx: &mut 
     let zoomed = view.debug_bounds("pdf-page").unwrap();
     let fitted = view.debug_bounds(card).unwrap();
     assert!((row - (fitted.top() - zoomed.top()) / zoomed.size.height).abs() < 0.002);
-    assert_eq!(fitted.size.height, original.size.height);
+    assert!(fitted.size.height >= original.size.height);
     assert!(fitted.left() >= viewport.left() && fitted.right() <= viewport.right());
     assert!(fitted.size.width < zoomed.size.width * layout::WIDTH);
     click(view, "pdf-zoom-reset");
@@ -201,6 +202,13 @@ fn long_margin_fallback_keeps_both_locations_visible_in_a_narrow_window(cx: &mut
         app.read_with(&*view, |app, _| {
             assert_eq!(app.selected_margin_fallback().as_deref(), Some(note));
         });
+        let direct = view
+            .debug_bounds("paper-full-note")
+            .expect("unplaced note is visible without hovering or clicking");
+        assert!(
+            direct.size.height > px(0.)
+                && direct.bottom() <= view.debug_bounds("pdf-scroll").unwrap().top() + px(1.)
+        );
         let bar = crate::app::reading_pair::tests::assert_desk_rows(view);
         let route = view.debug_bounds("desk-route-chip").unwrap();
         let paper = view.debug_bounds("desk-route-paper").unwrap();

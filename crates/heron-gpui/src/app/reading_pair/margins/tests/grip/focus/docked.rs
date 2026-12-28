@@ -57,7 +57,8 @@ fn docked_inspector_keeps_the_note_and_shifted_frame_grip_across_reopen(cx: &mut
         view.run_until_parked();
         assert_eq!(view.debug_bounds(card), Some(note));
 
-        let handle = point(note.right() + px(18.), y);
+        let handle = view.update(|window, cx| app.read(cx).painted_move_grip(window));
+        assert!(!note.dilate(px(3.)).contains(&handle));
         let moved = handle + point(px(16.), px(12.));
         view.simulate_mouse_move(handle, None, Modifiers::none());
         view.simulate_mouse_down(handle, MouseButton::Left, Modifiers::none());

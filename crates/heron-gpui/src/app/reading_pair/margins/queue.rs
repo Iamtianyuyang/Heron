@@ -61,7 +61,13 @@ impl MarginCards {
         if let Some(drag) = self.drag.as_ref().filter(|drag| drag.matches(card, page)) {
             return drag.preview;
         }
-        card.origin
+        let mut origin = card.origin;
+        if let Some((left, right)) = card.visible {
+            if origin.x < right && origin.x + card.width > left {
+                origin.x = origin.x.clamp(left, (right - card.width).max(left));
+            }
+        }
+        origin
     }
 }
 

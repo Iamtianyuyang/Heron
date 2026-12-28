@@ -5851,7 +5851,7 @@ impl HeronApp {
                 .when(self.reading_pair.is_none(), |page| {
                     page.child(self.paper_sticky_probe(cx))
                 });
-            let page = self.interactive_paper_page(page, cx);
+            let page = self.interactive_paper_page(page, window, cx);
             self.selectable_pdf_page(page, cx).into_any_element()
         } else {
             let dimensions = pdf.document.pages()[current_page];
@@ -5875,6 +5875,7 @@ impl HeronApp {
                     .zip(pdf.failed_page_request())
                     .map(|(error, request)| self.render_pdf_error(error, Some(request), cx)),
             )
+            .children(self.unplaced_margin_notes())
             .child(self.reading_pdf_viewport(pdf, page_content, cx))
             .into_any_element()
     }

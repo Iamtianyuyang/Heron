@@ -47,13 +47,14 @@ fn ddpm_manual_note_and_shifted_move_target_survive_reopen(cx: &mut TestAppConte
     let (id, card) = annotate_frame(&app, view);
     clear_title(&app, view);
     grip(view, card);
-    for (key, offset) in [("down", 57. + 8.), ("shift-down", 57. + 32.)] {
+    let initial = view.debug_bounds(card).unwrap();
+    for (key, offset) in [("down", 8.), ("shift-down", 32.)] {
         view.simulate_keystrokes(key);
         view.run_until_parked();
         let bounds = view.debug_bounds(card).unwrap();
-        assert!((bounds.top() - page.top() - px(offset)).abs() <= px(1.));
+        assert!((bounds.top() - initial.top() - px(offset)).abs() <= px(1.));
         assert!((bounds.left() - start.x).abs() <= px(1.));
-        assert_eq!(bounds.size, size(px(204.), px(40.)));
+        assert_eq!(bounds.size, initial.size);
     }
     let saved = view.debug_bounds(card).unwrap();
     app.update_in(view, |app, _, _| {
@@ -82,7 +83,7 @@ fn ddpm_manual_note_and_shifted_move_target_survive_reopen(cx: &mut TestAppConte
     });
     view.simulate_click(start + point(px(110.), px(60.)), Modifiers::none());
     view.run_until_parked();
-    let handle = start + point(px(222.), px(-8.));
+    let handle = point(restored.right() + px(18.), start.y - px(8.));
     assert!(!restored.contains(&handle));
     view.simulate_mouse_down(handle, MouseButton::Left, Modifiers::none());
     view.run_until_parked();
@@ -95,7 +96,7 @@ fn ddpm_manual_note_and_shifted_move_target_survive_reopen(cx: &mut TestAppConte
     assert_eq!(docked.size.width, px(783.));
     assert!(view.debug_bounds("desk-pair-inspector").is_some());
     let docked_card = view.debug_bounds(card).unwrap();
-    assert_eq!(docked_card.size, saved.size);
+    assert!(docked_card.size.height <= saved.size.height);
     app.read_with(&*view, |app, _| {
         let position = app
             .session
@@ -180,7 +181,7 @@ fn manual_note_stays_put_while_the_frame_grip_moves_and_returns(cx: &mut TestApp
     view.run_until_parked();
     let displayed = view.debug_bounds(card).unwrap();
     assert!((preferred_y(view) - initial.top() - px(32.)).abs() <= px(1.));
-    assert!(preferred_y(view) + px(layout::HEIGHT) > frame_top);
+    assert!(preferred_y(view) + displayed.size.height > frame_top);
     assert!((displayed.top() - preferred_y(view)).abs() <= px(1.));
     assert_eq!(displayed.left(), initial.left());
     let middle = page.left() + page.size.width * 0.45;
@@ -265,7 +266,8 @@ fn grip_uses_its_own_target_and_keeps_the_heading_and_body_editable(cx: &mut Tes
     let heading = view.debug_bounds(title).unwrap();
     let target = view.debug_bounds(label).unwrap();
     assert_eq!(target.size, size(px(24.), px(24.)));
-    assert_eq!(target.origin, bounds.origin + point(px(2.), px(8.)));
+    assert_eq!(target.left(), bounds.left() + px(2.));
+    assert!((target.center().y - bounds.center().y).abs() <= px(1.));
     assert_eq!(target.right(), heading.left());
     view.simulate_mouse_move(bounds.center(), None, Modifiers::none());
     view.run_until_parked();

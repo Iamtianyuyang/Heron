@@ -47,7 +47,7 @@ impl<'a> Places<'a> {
         occupied.extend(saved.iter().map(|card| {
             Rect::new(
                 point(width * card.origin.x, sheet.size.height * card.origin.y),
-                size(width * (card.width * zoom), px(HEIGHT)),
+                size(width * card.width, card.height * zoom.recip()),
             )
         }));
         Self {
@@ -75,18 +75,22 @@ impl<'a> Places<'a> {
         &mut self,
         area: &PageArea,
         fraction: f32,
+        height: Pixels,
         cache: &mut [Option<bool>; 22],
     ) -> Option<Point<f32>> {
         let anchor = frame(self.sheet, area);
-        let width = self.sheet.size.width * (fraction * self.zoom);
-        let size = size(width, px(HEIGHT));
+        let width = self.sheet.size.width * fraction;
+        let height = height * self.zoom.recip();
+        let size = size(width, height);
         let gap = px(GAP);
-        let limit = self.sheet.right() - width - gap;
+        // GPUI excludes the bottom-right corner in bounds containment.
+        let right = self.sheet.right() - px(1.);
+        let limit = right - width - gap;
         if limit < gap {
             return None;
         }
         let x = anchor.left().clamp(gap, limit);
-        let above = anchor.top() - px(HEIGHT + 24.);
+        let above = anchor.top() - height - px(24.);
         let below = anchor.bottom() + px(16.);
         // Short labels for the first section can share the clear page header.
         let header = (anchor.top() < self.sheet.size.height * 0.25 && width <= px(144.))
@@ -121,11 +125,14 @@ impl<'a> Places<'a> {
             let mut full = padded;
             full.size.width = px(204. + 2. * GAP).min(self.sheet.size.width);
             if index % 2 == 1 {
-                full.origin.x = self.sheet.right() - full.size.width;
+                full.origin.x = right - full.size.width;
             }
-            if *cached.get_or_insert_with(|| anchors::blank_paper(self.image, self.sheet, full))
-                || (padded.size.width < full.size.width
-                    && anchors::blank_paper(self.image, self.sheet, padded))
+            full.size.height = px(HEIGHT + 2. * GAP);
+            if (padded.size.width <= full.size.width
+                && padded.size.height <= full.size.height
+                && *cached
+                    .get_or_insert_with(|| anchors::blank_paper(self.image, self.sheet, full)))
+                || anchors::blank_paper(self.image, self.sheet, padded)
             {
                 nearest = Some(rect);
                 distance = cost;
@@ -160,14 +167,50 @@ mod tests {
             zoom: 1.,
         };
         let mut cache = [None; 22];
-        let width = preview_width("短注");
+        let width = f32::from(note_width(px(46.), px(500.)));
         assert_eq!(width, 120.);
-        assert_eq!(preview_width(&"长注".repeat(80)), 204.);
-        let left = places.near(&area, width / 500., &mut cache).unwrap();
+        assert_eq!(note_width(px(600.), px(500.)), px(220.));
+        let left = places
+            .near(&area, width / 500., px(HEIGHT), &mut cache)
+            .unwrap();
         assert!(left.x < 0.4 && left.y == 0.5);
-        let next = places.near(&area, width / 500., &mut cache).unwrap();
+        let next = places
+            .near(&area, width / 500., px(HEIGHT), &mut cache)
+            .unwrap();
         assert!(next.y > 0.6);
         places.occupied.push(sheet);
-        assert!(places.near(&area, width / 500., &mut cache).is_none());
+        assert!(places
+            .near(&area, width / 500., px(HEIGHT), &mut cache)
+            .is_none());
+    }
+
+    #[test]
+    fn second_full_note_fits_the_right_side_of_a_clear_page_header() {
+        let mut pixels = image::RgbaImage::from_pixel(600, 800, image::Rgba([255; 4]));
+        for y in 80..800 {
+            for x in [90, 510] {
+                pixels.put_pixel(x, y, image::Rgba([0, 0, 0, 255]));
+            }
+        }
+        let image = RenderImage::new([image::Frame::new(pixels)]);
+        let sheet = sheet_bounds(&image, px(600.));
+        let area = PageArea {
+            page: 1,
+            left: 160_000,
+            top: 450_000,
+            right: 840_000,
+            bottom: 500_000,
+            digest: String::new(),
+        };
+        let mut places = Places {
+            image: &image,
+            sheet,
+            occupied: vec![frame(sheet, &area)],
+            zoom: 1.,
+        };
+        let mut cache = [None; 22];
+        let first = places.near(&area, 0.44, px(56.), &mut cache).unwrap();
+        let second = places.near(&area, 0.44, px(56.), &mut cache).unwrap();
+        assert!((first.x - second.x).abs() > 0.44 && first.y == second.y);
     }
 }

@@ -5,7 +5,7 @@ use crate::app::tests::{click, pump_visual_until, setup_pdf_project};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
 impl HeronApp {
-    pub(in crate::app::reading_pair::anchors) fn painted_move_grip(
+    pub(in crate::app::reading_pair) fn painted_move_grip(
         &self,
         window: &mut Window,
     ) -> Point<Pixels> {

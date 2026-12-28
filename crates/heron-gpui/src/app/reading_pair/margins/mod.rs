@@ -61,7 +61,7 @@ impl Card {
         let origin = margins.origin(self, number);
         Bounds::new(
             page.origin + point(page.size.width * origin.x, page.size.height * origin.y),
-            size(page.size.width * self.width, px(layout::HEIGHT)),
+            size(page.size.width * self.width, self.height),
         )
     }
 }
@@ -129,6 +129,11 @@ impl HeronApp {
 
     fn margin_layout(&self) -> Option<std::cell::RefMut<'_, Layout>> {
         let pair = self.reading_pair.as_ref()?;
+        Some(pair.margins.layout.borrow_mut())
+    }
+
+    fn prepare_margin_cards(&self, window: &Window) -> Option<()> {
+        let pair = self.reading_pair.as_ref()?;
         let session = self.session.as_ref()?;
         let document = self.document.as_ref()?;
         let pdf = document.pdf.as_ref()?;
@@ -139,11 +144,22 @@ impl HeronApp {
         let dragging = pair.margins.dragging() && layout.key.is_some_and(|key| key.1 == page);
         let width = crate::app::pdf::zoom::width(pair.split.paper_width, self.pdf_zoom.factor());
         if !dragging
-            && (layout.key != Some((revision, page)) || layout.surface != Some((image.id, width)))
+            && (layout.key != Some((revision, page))
+                || layout.surface
+                    != Some((image.id, width, pdf.texts.contains_key(&pdf.current_page))))
         {
-            layout.refresh(self, session, image, page, &document.path, width);
+            layout.refresh(self, session, image, page, width, window);
         }
-        Some(layout)
+        let visible = if self.pdf_zoom.factor() > 1. && width > px(0.) {
+            let x = (-pair.anchors.scroll.offset().x - px(crate::app::pdf::zoom::INSET)) / width;
+            Some((x.max(0.), (x + pair.split.paper_width / width).min(1.)))
+        } else {
+            None
+        };
+        for card in &mut layout.cards {
+            card.visible = visible;
+        }
+        Some(())
     }
 
     pub(in crate::app) fn selected_margin_fallback(&self) -> Option<String> {
@@ -171,7 +187,70 @@ impl HeronApp {
         layout.fallback.as_ref()?.1.clone()
     }
 
-    pub(in crate::app) fn render_margin_cards(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    // When no clear area can hold the selected note, reserve space above
+    // the sheet instead of covering print or requiring a tooltip to read it.
+    pub(in crate::app) fn unplaced_margin_notes(&self) -> Option<AnyElement> {
+        let mut layout = self.margin_layout()?;
+        let pdf = self.document.as_ref()?.pdf.as_ref()?;
+        if layout.key?.1 != pdf.current_page as u32 + 1
+            || !pdf.pages.contains_key(&pdf.current_page)
+        {
+            return None;
+        }
+        // Selecting a frame starts on mouse-down. Reflowing the page before
+        // release would invalidate the gesture's page coordinates.
+        if !self.paper_gesture_active() {
+            for card in &mut layout.unplaced {
+                let selected = if card.link_index.is_some() {
+                    self.selected_link.as_ref()
+                } else {
+                    self.selected_region.as_ref()
+                };
+                card.in_header = selected == Some(&card.id)
+                    && !self
+                        .canvas
+                        .note_edit
+                        .as_ref()
+                        .is_some_and(|edit| card.editing(edit.target()));
+            }
+        }
+        let mut notes = layout
+            .unplaced
+            .iter()
+            .filter(|card| card.in_header)
+            .peekable();
+        let key = notes.peek()?.id.clone();
+        Some(
+            div()
+                .id(SharedString::from(format!("paper-notes-{key}")))
+                .debug_selector(|| "paper-full-note".into())
+                .w_full()
+                .max_h(relative(0.3))
+                .overflow_y_scroll()
+                .bg(rgb(tokens::PANEL))
+                .children(notes.map(|card| {
+                    div()
+                        .w_full()
+                        .border_l_2()
+                        .border_color(rgb(card.color))
+                        .px(px(3. * tokens::GRID))
+                        .py(px(tokens::GRID))
+                        .font_family(ui_font())
+                        .text_size(card.font)
+                        .line_height(card.line)
+                        .text_color(rgb(tokens::TEXT))
+                        .child(card.note.clone())
+                }))
+                .into_any_element(),
+        )
+    }
+
+    pub(in crate::app) fn render_margin_cards(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        self.prepare_margin_cards(window);
         let (Some(layout), Some(pair)) = (self.margin_layout(), &self.reading_pair) else {
             return Vec::new();
         };
@@ -205,17 +284,14 @@ impl HeronApp {
             .filter(|drag| drag.matches(card, page));
         let origin = margins.origin(card, page);
         let region = card.link_index.is_none();
-        let heading = match card.link_index {
-            None => "原文".to_string(),
-            Some(index) => self
-                .session
+        let heading = card.link_index.map(|index| {
+            self.session
                 .as_ref()
                 .and_then(|session| session.registry().file.links.get(index))
                 .filter(|link| link.id == card.id)
                 .and_then(|link| self.margin_source_line(link))
-                .map_or_else(|| "待核对".to_string(), |line| format!("L{line}")),
-        };
-        let heading_label = format!("paper-note-heading-{}-{heading}", card.id);
+                .map_or_else(|| "待核对".to_string(), |line| format!("L{line}"))
+        });
         let selected = if region {
             self.selected_link.is_none() && self.selected_region.as_ref() == Some(&card.id)
         } else {
@@ -223,21 +299,7 @@ impl HeronApp {
         };
         let id = card.id.clone();
         let label = format!("paper-note-{}", card.id);
-        let text = div()
-            .min_w(px(0.))
-            .flex_1()
-            .max_h(px(36.))
-            .overflow_hidden();
-        let text = if card.note.contains('\n') {
-            text.flex().flex_col().children(
-                card.note
-                    .lines()
-                    .take(2)
-                    .map(|line| div().h(px(18.)).w_full().truncate().child(line.to_owned())),
-            )
-        } else {
-            text.line_clamp(2).text_ellipsis().child(card.note.clone())
-        };
+        let text = div().min_w(px(0.)).flex_1().child(card.note.clone());
         let active = selected || drag.is_some();
         let content = div()
             .debug_selector(move || label.clone())
@@ -250,27 +312,32 @@ impl HeronApp {
             .hover(|el| el.bg(rgb(tokens::SIDEBAR)))
             .border_l_2()
             .border_color(rgb(card.color))
-            .text_size(px(tokens::BODY))
-            .line_height(px(18.))
+            .font_family(ui_font())
+            .text_size(card.font)
+            .line_height(card.line)
             .text_color(rgb(tokens::TEXT))
             .overflow_hidden();
         let grip = margins.render_grip(card, page, origin, cx);
-        let heading = div()
-            .flex_none()
-            .mr(px(2. * tokens::GRID))
-            .font_features(self.numerals.features())
-            .text_size(px(tokens::CAPTION))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(rgb(if active { card.color } else { tokens::MUTED }))
-            .debug_selector(move || heading_label.clone())
-            .child(heading);
+        let heading = heading.map(|heading| {
+            let heading_label = format!("paper-note-heading-{}-{heading}", card.id);
+            div()
+                .flex_none()
+                .w(card.label_width)
+                .font_features(self.numerals.features())
+                .text_size(card.font.min(px(tokens::CAPTION)))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(if active { card.color } else { tokens::MUTED }))
+                .debug_selector(move || heading_label.clone())
+                .child(heading)
+        });
         let render = move |show_grip| {
             content
                 .when(show_grip, |card| card.child(grip))
-                .child(heading)
+                .children(heading)
                 .child(text)
         };
         let width = card.width;
+        let height = card.height;
         let card = if self.pdf_zoom.factor() > 1. {
             div().child(layout::fit_in_view(render))
         } else {
@@ -281,7 +348,7 @@ impl HeronApp {
             .left(relative(origin.x))
             .top(relative(origin.y))
             .w(relative(width))
-            .h(px(layout::HEIGHT))
+            .h(height)
             .cursor(if drag.is_some() {
                 CursorStyle::ClosedHand
             } else {
@@ -290,8 +357,8 @@ impl HeronApp {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
-                    let drag =
-                        Drag::new(&id, region, page, origin, event.position).with_width(width);
+                    let drag = Drag::new(&id, region, page, origin, event.position)
+                        .with_size(width, height);
                     app.start_margin_drag(drag, false, window, cx);
                 }),
             )

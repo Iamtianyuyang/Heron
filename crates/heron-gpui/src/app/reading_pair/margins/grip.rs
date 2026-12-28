@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) const MIN_CARD_WIDTH: f32 = 56.;
-const TARGET: f32 = 24.;
+pub(super) const TARGET: f32 = 24.;
 
 pub(super) struct Grip {
     focus: FocusHandle,
@@ -49,6 +49,7 @@ impl MarginCards {
     ) -> AnyElement {
         let id = card.id.clone();
         let width = card.width;
+        let height = card.height;
         let region = card.link_index.is_none();
         let label = format!("paper-grip-{region}-{id}");
         let focus = self.grip.as_ref().filter(|grip| grip.matches(card, page));
@@ -73,8 +74,8 @@ impl MarginCards {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |app, event: &gpui::MouseDownEvent, window, cx| {
-                    let drag =
-                        Drag::new(&id, region, page, origin, event.position).with_width(width);
+                    let drag = Drag::new(&id, region, page, origin, event.position)
+                        .with_size(width, height);
                     app.start_margin_drag(drag, true, window, cx);
                 }),
             )
@@ -183,12 +184,9 @@ impl HeronApp {
         let paper = self.paper_page_bounds()?;
         let position =
             paper.origin + point(paper.size.width * origin.x, paper.size.height * origin.y);
-        let bounds = Bounds::new(
-            position,
-            size(paper.size.width * card.width, px(layout::HEIGHT)),
-        );
+        let bounds = Bounds::new(position, size(paper.size.width * card.width, card.height));
         let visible = bounds.intersect(&self.paired_pdf_scroll()?.bounds());
-        let inset = px((layout::HEIGHT - TARGET) * 0.5);
+        let inset = (card.height - px(TARGET)) * 0.5;
         if visible.size.width < px(MIN_CARD_WIDTH)
             || visible.bottom() <= bounds.top() + inset
             || visible.top() >= bounds.bottom() - inset
@@ -212,8 +210,8 @@ impl HeronApp {
         // Use the latest queued position, even across a sheet resize.
         let origin = manual.map(layout::saved_origin).unwrap_or(origin);
         let width = card.width.min(1. - origin.x);
-        let mut movement =
-            Drag::new(&card.id, grip.region, page, origin, Point::default()).with_width(width);
+        let mut movement = Drag::new(&card.id, grip.region, page, origin, Point::default())
+            .with_size(width, card.height);
         movement.update(delta, paper);
         if delta.y == px(0.) {
             movement.preview.y = origin.y;

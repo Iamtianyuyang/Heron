@@ -6,7 +6,8 @@ use gpui::{InputEvent, VisualTestContext};
 mod focus;
 
 fn grip(view: &mut VisualTestContext, card: &'static str) {
-    let target = view.debug_bounds(card).unwrap().origin + point(px(12.), px(20.));
+    let bounds = view.debug_bounds(card).unwrap();
+    let target = point(bounds.left() + px(12.), bounds.center().y);
     view.simulate_click(target, Modifiers::none());
     view.run_until_parked();
 }
@@ -205,12 +206,12 @@ fn zoomed_grip_releases_keys_to_the_editor_and_respects_composition(cx: &mut Tes
 fn home_reflows_a_transferred_region_note_without_deleting_its_summary(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view, _) = paired(cx, &fixture);
-    let (_, card) = note(&app, view);
-    let initial = view.debug_bounds(card).unwrap();
+    note(&app, view);
     let region = app.read_with(&*view, |app, _| app.selected_region.clone().unwrap());
     disconnect_link(view);
     click(view, "desk-wire-transfer");
     let retained = Box::leak(format!("paper-note-{region}").into_boxed_str());
+    let initial = view.debug_bounds(retained).unwrap();
     grip(view, retained);
     view.simulate_keystrokes("shift-down up right left");
     view.run_until_parked();

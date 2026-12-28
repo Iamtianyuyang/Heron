@@ -216,7 +216,11 @@ fn flash_navigation_resolves_each_implementation_and_keeps_the_selected_port_lev
                 page.size.height * ((area.top + area.bottom) as f32 / 2_000_000.),
             )
     });
-    view.simulate_click(fusion, Modifiers::none());
+    let before_press = view.debug_bounds("pdf-page").unwrap();
+    view.simulate_mouse_down(fusion, MouseButton::Left, Modifiers::none());
+    view.run_until_parked();
+    assert_eq!(view.debug_bounds("pdf-page"), Some(before_press));
+    view.simulate_mouse_up(fusion, MouseButton::Left, Modifiers::none());
     view.run_until_parked();
     app.read_with(&*view, |app, _| {
         check_pair(

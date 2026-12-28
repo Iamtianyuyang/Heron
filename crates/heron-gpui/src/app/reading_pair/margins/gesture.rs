@@ -9,6 +9,7 @@ pub(super) struct Drag {
     start: Point<Pixels>,
     origin: Point<f32>,
     width: f32,
+    height: Pixels,
     moved: bool,
     grip: bool,
     observers: Option<[gpui::Subscription; 2]>,
@@ -32,6 +33,7 @@ impl Drag {
             page,
             preview: origin,
             width: WIDTH,
+            height: px(HEIGHT),
             start,
             origin,
             moved: false,
@@ -40,7 +42,8 @@ impl Drag {
         }
     }
 
-    pub(super) fn with_width(mut self, width: f32) -> Self {
+    pub(super) fn with_size(mut self, width: f32, height: Pixels) -> Self {
+        self.height = height;
         self.width = width;
         self
     }
@@ -52,7 +55,7 @@ impl Drag {
         }
         self.moved = true;
         self.preview.x = (self.origin.x + delta.x / page.size.width).clamp(0., 1. - self.width);
-        let bottom = (1. - px(HEIGHT) / page.size.height).max(0.);
+        let bottom = (1. - self.height / page.size.height).max(0.);
         self.preview.y = (self.origin.y + delta.y / page.size.height).clamp(0., bottom);
     }
 

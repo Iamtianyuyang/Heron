@@ -67,6 +67,7 @@ impl HeronApp {
     pub(in crate::app) fn interactive_paper_page(
         &self,
         page: gpui::Div,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         if self.reading_pair.is_none() {
@@ -165,7 +166,7 @@ impl HeronApp {
                 .top(px(0.))
                 .size_full(),
             )
-            .children(self.render_margin_cards(cx))
+            .children(self.render_margin_cards(window, cx))
     }
 
     pub(in crate::app) fn render_pair_wires(&self, cx: &mut Context<Self>) -> Option<AnyElement> {

@@ -38,8 +38,9 @@ pub(super) fn fit_in_view(render: impl FnOnce(bool) -> gpui::Div + 'static) -> i
 #[derive(Default)]
 pub(super) struct Layout {
     pub key: Option<(u64, u32)>,
-    pub surface: Option<(gpui::ImageId, Pixels)>,
+    pub surface: Option<(gpui::ImageId, Pixels, bool)>,
     pub cards: Vec<Card>,
+    pub unplaced: Vec<Card>,
     pub fallback: Option<(String, Option<String>)>,
     pub(super) blank_slots: [Option<bool>; 22],
 }
@@ -51,50 +52,66 @@ pub(super) struct Card {
     pub color: u32,
     pub origin: Point<f32>,
     pub width: f32,
+    pub height: Pixels,
+    pub font: Pixels,
+    pub line: Pixels,
+    pub label_width: Pixels,
+    pub visible: Option<(f32, f32)>,
+    pub in_header: bool,
+}
+
+fn note_width(content: Pixels, sheet: Pixels) -> Pixels {
+    let limit = (sheet * 0.44).clamp(px(170.), px(340.));
+    content.clamp(px(120.), limit)
 }
 
 impl Card {
-    fn new(
-        id: &str,
-        link_index: Option<usize>,
-        text: &str,
-        color: u32,
-        origin: Point<f32>,
-        sheet: Pixels,
-    ) -> Self {
-        let mut characters = text.trim().chars();
-        let mut preview = characters.by_ref().take(256).collect::<String>();
-        if let Some((end, _)) = preview.match_indices('\n').nth(1) {
-            preview.truncate(end);
-            preview.push('…');
-        } else if characters.next().is_some() {
-            preview.push('…');
-        }
-        let width = (px(preview_width(&preview)) / sheet).min(1. - origin.x);
-        Self {
-            id: id.to_owned(),
-            width,
-            link_index,
-            note: preview.into(),
-            color,
-            origin,
-        }
+    fn measure(&mut self, window: &Window, sheet: Pixels, fit: Pixels, max_width: Pixels) {
+        let run = TextRun {
+            len: self.note.len(),
+            font: gpui::font(ui_font()),
+            color: rgb(tokens::TEXT).into(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let system = window.text_system();
+        let longest = self
+            .note
+            .lines()
+            .map(|line| {
+                let run = TextRun {
+                    len: line.len(),
+                    ..run.clone()
+                };
+                system
+                    .shape_line(line.to_owned().into(), self.font, &[run], None)
+                    .width
+            })
+            .max()
+            .unwrap_or_default();
+        // Match the font and line height of the painted note, leaving room
+        // for the grip, source label, border and fractional-DPI rounding.
+        let reserved = self.label_width + px(grip::TARGET + 2. * tokens::GRID + 4.);
+        let width = note_width(longest + reserved + px(2.), fit)
+            .min(max_width)
+            .floor()
+            .max(px(1.));
+        self.width = (width / sheet).min(1.);
+        let wrap = (width - reserved).max(px(1.));
+        let lines =
+            window
+                .text_system()
+                .shape_text(self.note.clone(), self.font, &[run], Some(wrap), None);
+        let height = lines
+            .map(|lines| {
+                lines.iter().fold(px(0.), |sum, line| {
+                    sum + line.size(self.line).height.max(self.line)
+                })
+            })
+            .unwrap_or_else(|_| self.line * self.note.chars().count() as f32);
+        self.height = (height + px(2. * tokens::GRID)).max(px(grip::TARGET + 4.));
     }
-}
-
-// Allow for the grip, L-number, padding and two lines of 12px text. The
-// renderer applies ellipsis to the preview only. Editing reads the full note.
-fn preview_width(text: &str) -> f32 {
-    let longest = text
-        .lines()
-        .map(|line| {
-            line.chars()
-                .map(|ch| if ch.is_ascii() { 7 } else { 12 })
-                .sum::<usize>()
-        })
-        .max()
-        .unwrap_or_default();
-    (76. + longest as f32).clamp(120., 204.)
 }
 
 impl Layout {
@@ -104,16 +121,25 @@ impl Layout {
         session: &ProjectSession,
         image: &RenderImage,
         page: u32,
-        path: &str,
         width: Pixels,
+        window: &Window,
     ) {
-        if self.surface != Some((image.id, width)) {
+        let Some(doc) = app.document.as_ref() else {
+            return;
+        };
+        let Some(pdf) = doc.pdf.as_ref() else { return };
+        let path = &doc.path;
+        let info = pdf.document.pages()[pdf.current_page];
+        let page_text = pdf.texts.get(&pdf.current_page);
+        let surface = Some((image.id, width, page_text.is_some()));
+        if self.surface != surface {
             self.blank_slots.fill(None);
         }
-        self.surface = Some((image.id, width));
+        self.surface = surface;
         self.key = Some((session.state().registry_revision, page));
         self.fallback = None;
         self.cards.clear();
+        self.unplaced.clear();
         let sheet = placement::sheet_bounds(image, width);
         let mut pending = Vec::new();
         let notes = app
@@ -148,30 +174,60 @@ impl Layout {
                 .as_ref()
                 .and_then(|pair| pair.margins.placement(session, path, &key, page))
                 .map(saved_origin);
-            if let Some(origin) = origin {
-                // A manual note may cover print or a frame. Only the sheet
-                // boundary can constrain it when the available size changes.
-                let mut card = Card::new(id, link_index, text, color, origin, width);
-                let minimum = (px(grip::MIN_CARD_WIDTH) / width).min(1.);
-                card.width = card.width.max(minimum);
+            if origin.is_none() && app.numbered_note(id) {
+                continue;
+            }
+            let em = page_text
+                .and_then(|t| t.body_metrics_at((area.top + area.bottom) as f32 / (2. * SCALE)))
+                .map_or(10. / info.height, |m| m.0);
+            let font = (width * (em * info.height / info.width)).max(px(6.));
+            let fit = width * app.pdf_zoom.factor().max(1.).recip();
+            let max_width = app
+                .reading_pair
+                .as_ref()
+                .map_or(width, |pair| pair.paper_pane_width())
+                .min(width);
+            let mut card = Card {
+                id: id.to_owned(),
+                link_index,
+                note: text.trim().to_owned().into(),
+                color,
+                origin: origin.unwrap_or_default(),
+                width: 0.,
+                height: px(HEIGHT),
+                font,
+                line: px((f32::from(font) * 1.4).ceil()),
+                label_width: if link_index.is_some() {
+                    font.min(px(tokens::CAPTION)) * 3.7
+                } else {
+                    px(0.)
+                },
+                visible: None,
+                in_header: false,
+            };
+            card.measure(window, width, fit, max_width.max(px(1.)));
+            if card.height > sheet.size.height {
+                self.unplaced.push(card);
+            } else if let Some(origin) = origin {
+                // Manual positions remain in page coordinates. Clamp only for display.
                 card.origin.x = origin.x.min(1. - card.width);
-                card.origin.y = origin.y.min((1. - px(HEIGHT) / sheet.size.height).max(0.));
+                card.origin.y = origin.y.min((1. - card.height / sheet.size.height).max(0.));
                 self.cards.push(card);
-            } else if !app.numbered_note(id) {
-                // The number owns the paper margin; the full note remains
-                // in the relation panel and the selected-note fallback.
-                pending.push((id, link_index, text, color, area));
+            } else {
+                pending.push((card, area));
             }
         }
         if pending.is_empty() {
             return;
         }
         let mut places = placement::Places::new(app, image, width, &self.cards);
-        for (id, link_index, text, color, area) in pending {
-            let mut card = Card::new(id, link_index, text, color, Point::default(), width);
-            if let Some(origin) = places.near(area, card.width, &mut self.blank_slots) {
+        for (mut card, area) in pending {
+            if let Some(origin) = places.near(area, card.width, card.height, &mut self.blank_slots)
+            {
                 card.origin = origin;
                 self.cards.push(card);
+            } else {
+                self.unplaced.push(card);
             }
         }
     }
