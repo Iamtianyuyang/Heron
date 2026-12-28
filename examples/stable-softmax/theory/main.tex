@@ -1,0 +1,39 @@
+\documentclass[11pt]{article}
+\usepackage[paperwidth=356pt,paperheight=496pt,margin=24pt]{geometry}
+\usepackage{xcolor}
+\definecolor{ink}{HTML}{19243B}
+\definecolor{accent}{HTML}{244BB8}
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\begin{document}
+\color{ink}
+{\color{accent}\sffamily\small NUMERICAL METHODS\hfill NOTE 01}\par
+\vspace{4pt}
+{\LARGE\bfseries A stable softmax}\par
+Softmax turns a vector of scores $x$ into probabilities.
+\begin{equation}
+  p_i = \frac{\exp(x_i)}{\sum_{j=1}^{n} \exp(x_j)}
+\end{equation}
+A direct implementation can overflow. For example,
+$\exp(1000)$ exceeds the range of a double.
+
+\vspace{3pt}
+{\large\bfseries Shift the scores}\par
+Subtract the maximum before exponentiating. This scales
+both parts of the fraction by the same factor.
+\begin{equation}
+  m = \max_j x_j, \qquad
+  p_i = \frac{\exp(x_i-m)}{\sum_{j=1}^{n} \exp(x_j-m)}
+\end{equation}
+Now every exponent is nonpositive, so each weight is at
+most one. At least one weight is exactly one.
+
+\vspace{3pt}
+{\large\bfseries A quick check}\par
+The scores $(1000,1001,1002)$ shift to $(-2,-1,0)$.
+Both inputs give the same probabilities, approximately
+$(0.090,0.245,0.665)$.
+\vfill
+{\color{accent}\sffamily\small HERON\hfill 1}
+\end{document}

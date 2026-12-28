@@ -1,0 +1,3 @@
+schema_version: "0.1"
+name: Stable Softmax
+description: Trace the maximum shift in equation (2) to its Python implementation.
