@@ -3,25 +3,54 @@ use super::*;
 use gpui::AvailableSpace;
 use heron_markdown::{MathFormula, MathNode};
 
-const BASE: f32 = 17.;
-fn atom(node: &MathNode, font: f32) -> gpui::Div {
+#[derive(Default)]
+pub(super) struct PaperMath {
+    inputs: Vec<String>,
+    formulas: Vec<MathFormula>,
+}
+impl PaperMath {
+    pub(super) fn parse(&mut self, inputs: &[&str]) -> &[MathFormula] {
+        if self.inputs != inputs {
+            self.formulas = MathFormula::parse_paper(inputs);
+            self.inputs = inputs.iter().map(|s| s.to_string()).collect();
+        }
+        &self.formulas
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct PaperType {
+    pub font: f32,
+    pub measure: f32,
+    pub available: Pixels,
+}
+
+fn atom(node: &MathNode, font: f32, margin: f32) -> gpui::Div {
     div()
         .flex_none()
         .whitespace_nowrap()
         .line_height(px(font * 1.25))
-        .child(crate::markdown_view::render_math_node(node, font, 0x174e4a))
+        .child(crate::markdown_view::render_math_with_margin(
+            node, font, 0x161616, margin,
+        ))
 }
 
-fn fit(node: &MathNode, limit: Pixels, w: &mut Window, cx: &mut gpui::App) -> (f32, Pixels) {
+fn fit(
+    node: &MathNode,
+    limit: Pixels,
+    base: f32,
+    w: &mut Window,
+    cx: &mut gpui::App,
+) -> (f32, Pixels) {
     if matches!(node,MathNode::Text(t) if t.len()<=4)
         || matches!(node, MathNode::Space { .. } | MathNode::LineBreak)
     {
-        return (BASE, px(0.));
+        return (base, px(0.));
     }
-    let mut font = BASE;
+    let mut font = base;
     let mut natural = px(0.);
     for _ in 0..4 {
-        let width = atom(node, font)
+        let width = atom(node, font, 0.)
             .into_any_element()
             .layout_as_root(
                 size(AvailableSpace::MaxContent, AvailableSpace::MaxContent),
@@ -38,8 +67,12 @@ fn fit(node: &MathNode, limit: Pixels, w: &mut Window, cx: &mut gpui::App) -> (f
     (font, natural)
 }
 pub(super) fn preview(
-    text: &str,
-    available: Pixels,
+    (text, formula): (&str, &MathFormula),
+    PaperType {
+        available,
+        font: base,
+        measure,
+    }: PaperType,
     id: &str,
     actual: Option<ScrollHandle>,
     w: &mut Window,
@@ -51,7 +84,7 @@ pub(super) fn preview(
             .child("输入 LaTeX 公式即可预览")
             .into_any_element();
     }
-    let formula = MathFormula::parse(text, true);
+
     if let Some(issue) = formula.diagnostics.first() {
         let (line, column) = text
             .chars()
@@ -72,27 +105,35 @@ pub(super) fn preview(
             .into_any_element();
     }
 
-    let mut smallest = BASE;
+    if formula.layout.nodes.is_empty() {
+        return div()
+            .text_color(rgb(MUTED))
+            .child("宏定义可在下文使用")
+            .into_any_element();
+    }
+    let mut smallest = base;
     let mut widest = px(0.);
     let mut line = div()
         .flex()
         .flex_wrap()
         .items_center()
         .justify_center()
-        .gap(px(2.))
+        .gap(px(base * 0.08))
         .w_full();
     for node in &formula.layout.nodes {
         if matches!(node, MathNode::LineBreak) {
             line = line.child(div().w_full().h(px(1.)));
             continue;
         }
-        let (font, width) = fit(node, available, w, cx);
+        let (font, width) = fit(node, available, base, w, cx);
         widest = widest.max(width);
         smallest = smallest.min(font);
+        let margin = ((measure.min(f32::from(available) - 2.) - f32::from(width)) / 2.).max(0.);
         line = line.child(
-            atom(node, if actual.is_some() { BASE } else { font }).when(font < BASE, |el| {
-                el.debug_selector(|| "tex-wide-atom".into())
-            }),
+            atom(node, if actual.is_some() { base } else { font }, margin)
+                .when(font < base, |el| {
+                    el.debug_selector(|| "tex-wide-atom".into())
+                }),
         );
     }
     let block = div()
@@ -106,12 +147,12 @@ pub(super) fn preview(
         .when_some(actual.as_ref(), |block, s| block.track_scroll(s))
         .overflow_x_scroll()
         .child(line.when(actual.is_some(), |el| el.min_w(widest)));
-    if smallest < BASE {
+    if smallest < base {
         let key = id.to_owned();
         let label = if actual.is_some() {
             "恢复适宽".to_owned()
         } else {
-            format!("适宽 {:.0}% · 查看原尺寸", 100. * smallest / BASE)
+            format!("适宽 {:.0}% · 查看原尺寸", 100. * smallest / base)
         };
         return div()
             .w_full()

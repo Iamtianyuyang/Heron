@@ -36,6 +36,8 @@ pub(super) struct Desk {
     standalone_width: Pixels,
     actual_size: std::collections::HashMap<String, ScrollHandle>,
     hidden: bool,
+    paper_math: std::cell::RefCell<formula::PaperMath>,
+    show_tools: Option<String>,
     insert: Option<Insert>,
     scroll: ScrollHandle,
     pair: Option<Binding>,
@@ -85,14 +87,14 @@ impl Field {
     fn focus(&self, window: &mut Window, cx: &mut Context<HeronApp>) {
         self.state.update(cx, |s, cx| s.focus(window, cx));
     }
-    fn view(&self, label: &'static str) -> AnyElement {
+    fn view(&self, label: &'static str, font: f32, line: f32) -> AnyElement {
         Editor::new(&self.state)
             .aria_label(label)
             .appearance(false)
             .bordered(false)
             .font_family(code_font())
-            .text_size(px(tokens::CODE))
-            .line_height(px(tokens::CODE_LINE))
+            .text_size(px(font))
+            .line_height(px(line))
             .h_full()
             .into_any_element()
     }
@@ -269,7 +271,7 @@ impl HeronApp {
                 .is_some_and(|d| d.field.text(cx) != d.original)
         {
             self.tex_message(
-                "请先保存或取消推导，或打开 LaTeX 保存或放弃手稿改动",
+                "请先保存或取消当前插入内容，或打开 LaTeX 处理手稿改动",
                 Tone::Warn,
                 cx,
             );
@@ -340,7 +342,7 @@ impl HeronApp {
                 self.save_tex(cx)
             } else if self.insert_needs_confirmation(cx) {
                 self.tex_message(
-                    "推导已修改，请核对代码后点击「确认原关联并保存」",
+                    "插入内容已修改，请核对代码后点击「确认原关联并保存」",
                     Tone::Warn,
                     cx,
                 );
@@ -377,7 +379,7 @@ impl HeronApp {
                 bar = bar.child(tool(
                     "tex-original",
                     if self.tex.hidden {
-                        "显示推导"
+                        "显示插入内容"
                     } else {
                         "原文"
                     },
@@ -390,7 +392,7 @@ impl HeronApp {
                             a.tex.moving = None;
                             cx.notify()
                         } else {
-                            a.tex_message("请先保存或取消当前推导", Tone::Warn, cx)
+                            a.tex_message("请先保存或取消当前插入内容", Tone::Warn, cx)
                         }
                     },
                 ))

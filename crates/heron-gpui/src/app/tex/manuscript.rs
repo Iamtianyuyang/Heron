@@ -373,7 +373,7 @@ impl HeronApp {
             .overflow_hidden()
             .when_some(triple, |b, t| b.flex_none().w(t.source).h_full())
             .when(triple.is_none(), |b| b.flex_1().w_full())
-            .child(d.field.view("LaTeX 手稿"));
+            .child(d.field.view("LaTeX 手稿", tokens::CODE, tokens::CODE_LINE));
         let mut body = div()
             .flex()
             .flex_1()

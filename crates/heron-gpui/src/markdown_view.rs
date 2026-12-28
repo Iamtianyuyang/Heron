@@ -726,7 +726,16 @@ fn math_letter(style: MathStyle, ch: char) -> char {
     alphabet.chars().nth(index).unwrap_or(ch)
 }
 
-pub(crate) fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> AnyElement {
+fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> AnyElement {
+    render_math_with_margin(node, font_size, color, 0.)
+}
+
+pub(crate) fn render_math_with_margin(
+    node: &MathNode,
+    font_size: f32,
+    color: u32,
+    margin: f32,
+) -> AnyElement {
     match node {
         MathNode::Text(text) | MathNode::Operator { label: text, .. } => div()
             .line_height(px(font_size * 1.22))
@@ -748,8 +757,53 @@ pub(crate) fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> A
             right,
             rows,
             columns,
+            numbers,
         } => {
-            let cols = rows.first().map_or(1, |row| row.len().max(1)) as u16;
+            let numbered = !numbers.is_empty();
+            let cols =
+                rows.first().map_or(1, |row| row.len().max(1)) as u16 + 2 * u16::from(numbered);
+            let tag_width = font_size
+                * (numbers
+                    .iter()
+                    .flatten()
+                    .map(|s| s.chars().count())
+                    .max()
+                    .unwrap_or(0) as f32
+                    * 0.55
+                    + 0.75);
+            let mut children = Vec::with_capacity(rows.len() * cols as usize);
+            for (i, row) in rows.iter().enumerate() {
+                if numbered {
+                    children.push(div().w(px(tag_width + margin)));
+                }
+                for (cell, alignment) in row.iter().zip(columns) {
+                    let cell_box = div().flex().items_center();
+                    children.push(
+                        match alignment {
+                            MathAlignment::Left => cell_box.justify_start(),
+                            MathAlignment::Right => cell_box.justify_end(),
+                            MathAlignment::Center => cell_box.justify_center(),
+                        }
+                        .child(render_math_node(cell, font_size, color)),
+                    );
+                }
+                if numbered {
+                    children.push(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_end()
+                            .min_w(px(tag_width + margin))
+                            .pl(px(margin))
+                            .font_family(math_font())
+                            .text_color(rgb(color))
+                            .text_size(px(font_size))
+                            .line_height(px(font_size * 1.22))
+                            .debug_selector(|| "math-row-number".into())
+                            .child(numbers[i].clone().unwrap_or_default()),
+                    );
+                }
+            }
             let cells = div()
                 .grid()
                 .grid_cols_max_content(cols)
@@ -760,17 +814,7 @@ pub(crate) fn render_math_node(node: &MathNode, font_size: f32, color: u32) -> A
                         0.65
                     }))
                 .gap_y(px(font_size * 0.27))
-                .children(rows.iter().flat_map(|row| row.iter().zip(columns)).map(
-                    |(cell, alignment)| {
-                        let cell_box = div().flex().items_center();
-                        match alignment {
-                            MathAlignment::Left => cell_box.justify_start(),
-                            MathAlignment::Right => cell_box.justify_end(),
-                            MathAlignment::Center => cell_box.justify_center(),
-                        }
-                        .child(render_math_node(cell, font_size, color))
-                    },
-                ));
+                .children(children);
             let fence = |ch: char| {
                 let size = font_size * (rows.len() as f32 * 1.23).clamp(1.15, 5.);
                 div()

@@ -197,7 +197,7 @@ impl HeronApp {
                     if !d.targets.contains(&target) {
                         d.targets.push(target)
                     }
-                    self.tex_message("已选择代码范围，保存推导后生效", Tone::Info, cx)
+                    self.tex_message("已选择代码范围，保存后生效", Tone::Info, cx)
                 }
             }
             None => {}
@@ -227,7 +227,7 @@ impl HeronApp {
     }
     fn jump_tex(&mut self, hit: Hit, w: &mut Window, cx: &mut Context<Self>) -> bool {
         if self.tex.insert.is_some() || self.tex.saving {
-            self.tex_message("请先完成当前推导", Tone::Warn, cx);
+            self.tex_message("请先完成当前编辑", Tone::Warn, cx);
             return false;
         }
         self.tex.cutting = false;
@@ -332,7 +332,7 @@ impl HeronApp {
                         .px(px(6.))
                         .py(px(4.))
                         .truncate()
-                        .text_color(rgb(if valid { tokens::OK } else { tokens::WARN }))
+                        .text_color(rgb(if valid { tokens::ACCENT } else { tokens::WARN }))
                         .hover(|b| b.bg(rgba(tokens::HOVER_RGBA)))
                         .child(if valid {
                             label
@@ -367,7 +367,7 @@ impl HeronApp {
                         .py(px(5.))
                         .text_size(px(self.nav_font))
                         .text_color(rgb(MUTED))
-                        .child("手稿与推导"),
+                        .child("手稿与插入内容"),
                 )
                 .child(list)
                 .into_any_element(),
@@ -400,7 +400,7 @@ impl HeronApp {
             bar = bar
                 .relative()
                 .when(valid, |bar| {
-                    bar.child(self.tex_port(vec![target.clone()], tokens::OK, cx))
+                    bar.child(self.tex_port(vec![target.clone()], tokens::ACCENT, cx))
                 })
                 .child(tool(
                     format!("tex-passage-{}", hit.id),

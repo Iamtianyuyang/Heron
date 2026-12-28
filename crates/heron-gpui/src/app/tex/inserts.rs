@@ -68,7 +68,7 @@ impl HeronApp {
     }
     pub(super) fn toggle_cut(&mut self, cx: &mut Context<Self>) {
         if self.tex.insert.is_some() || self.tex.saving || self.guard_paper_note("剪开", cx) {
-            self.tex_message("请先完成当前推导或批注", Tone::Warn, cx);
+            self.tex_message("请先完成当前编辑或批注", Tone::Warn, cx);
             return;
         }
         if self.page_anchor(0).is_none() {
@@ -81,7 +81,7 @@ impl HeronApp {
         self.tex.hidden = false;
         self.tex_message(
             if self.tex.cutting {
-                "在论文中点击一处行间空隙插入推导 · Esc 取消"
+                "点击论文行间空隙插入 LaTeX · Esc 取消"
             } else {
                 "已取消剪开"
             },
@@ -143,7 +143,7 @@ impl HeronApp {
             anchor,
             stamp,
         });
-        self.tex_message("输入 LaTeX 推导，保存后可从代码行反查", Tone::Info, cx)
+        self.tex_message("输入 LaTeX，可关联右侧代码", Tone::Info, cx)
     }
     pub(super) fn insert_needs_confirmation(&self, cx: &gpui::App) -> bool {
         self.tex.insert.as_ref().is_some_and(|d| {
@@ -157,7 +157,7 @@ impl HeronApp {
         }
         let text = d.field.text(cx);
         if text.trim().is_empty() {
-            self.tex_message("请先输入推导内容", Tone::Warn, cx);
+            self.tex_message("请先输入 LaTeX", Tone::Warn, cx);
             return;
         }
         if !self.on_current_page(&d.anchor) {
@@ -187,6 +187,8 @@ impl HeronApp {
         &self,
         hit: Hit,
         editing: bool,
+        formula: &heron_markdown::MathFormula,
+        mut style: super::formula::PaperType,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -199,18 +201,15 @@ impl HeronApp {
             return div().into_any_element();
         };
         let id = hit.id.clone();
-        let pane_width = self
-            .reading_pair
-            .as_ref()
-            .map_or(self.tex.standalone_width, |p| p.paper_pane_width());
-        // Page padding, card padding and a small rounding allowance at fractional DPI.
-        let available = (pane_width - px(24. + 28. + 4.)).max(px(100.));
+        let font = style.font;
         let folded = !editing && self.tex.folded.contains(&id);
-        let mut header = row()
-            .px(px(0.))
-            .flex_wrap()
-            .text_color(rgb(tokens::OK))
-            .child("推导");
+        let reading = !editing && !folded && *mode == Mode::Rendered;
+        let compact = reading && self.tex.show_tools.as_ref() != Some(&id);
+        let margin_tools = compact && targets.is_empty();
+        if margin_tools {
+            style.available -= px(40.);
+        }
+        let mut header = row().px(px(0.)).py(px(0.)).flex_wrap();
         for (i, t) in targets.iter().enumerate() {
             let target = t.clone();
             let label = if t.live(self) {
@@ -241,7 +240,7 @@ impl HeronApp {
             }
         }
         header = header.child(div().flex_1());
-        if !folded {
+        if !folded && !compact {
             for (m, label) in [
                 (Mode::Source, "LaTeX"),
                 (Mode::Rendered, "渲染"),
@@ -255,7 +254,7 @@ impl HeronApp {
                     cx,
                     move |a, _, cx| {
                         if !editing && a.tex.insert.is_some() {
-                            a.tex_message("请先完成当前推导", Tone::Warn, cx);
+                            a.tex_message("请先完成当前编辑", Tone::Warn, cx);
                             return;
                         }
                         if editing {
@@ -285,7 +284,7 @@ impl HeronApp {
                 ))
             }
         }
-        if !editing {
+        if !editing && !compact {
             let target = hit.clone();
             let key = id.clone();
             let fold = id.clone();
@@ -325,6 +324,19 @@ impl HeronApp {
                     },
                 ))
         }
+        if reading {
+            let key = id.clone();
+            header = header.child(tool(
+                format!("tex-options-{id}"),
+                if compact { "···" } else { "完成" },
+                false,
+                cx,
+                move |a, _, cx| {
+                    a.tex.show_tools = compact.then(|| key.clone());
+                    cx.notify()
+                },
+            ));
+        }
         let mut card = div()
             .relative()
             .flex_none()
@@ -334,25 +346,31 @@ impl HeronApp {
             .px(px(14.))
             .py(px(6.))
             .gap(px(4.))
-            .bg(rgb(0xf1f8f7))
-            .border_y_1()
-            .border_color(rgb(0xb5d8d2))
+            .bg(rgb(PANEL))
+            .when(!compact, |b| b.border_y_1().border_color(rgb(tokens::LINE)))
             .text_size(px(tokens::CAPTION))
-            .child(header)
+            .when(margin_tools, |b| b.min_h(px(38.)).px(px(34.)))
+            .child(if margin_tools {
+                header.absolute().right(px(4.)).top(px(5.))
+            } else {
+                header
+            })
             .when(!editing || !self.insert_needs_confirmation(cx), |b| {
-                b.child(self.tex_port(targets.clone(), tokens::OK, cx))
+                b.child(self.tex_port(targets.clone(), tokens::ACCENT, cx))
             });
         if !folded {
             if *mode != Mode::Rendered {
                 if let Some(d) = self.tex.insert.as_ref().filter(|_| editing) {
-                    let width = f32::from(available) - 20.;
+                    let width = f32::from(style.available) - 20.;
+                    let line = (font * 1.5).ceil();
                     let rows = text
                         .lines()
                         .map(|s| {
                             ((s.chars()
                                 .map(|c| if c.is_ascii() { 1 } else { 2 })
                                 .sum::<usize>() as f32
-                                * 8.)
+                                * font
+                                * 0.62)
                                 / width)
                                 .ceil()
                                 .max(1.)
@@ -360,26 +378,27 @@ impl HeronApp {
                         .sum::<f32>();
                     card = card.child(
                         div()
-                            .h(px((rows * 20. + 26.).clamp(74., 320.)))
+                            .h(px((rows * line + 26.).clamp(74., 320.)))
                             .w_full()
-                            .bg(rgb(PANEL))
-                            .rounded(px(5.))
+                            .bg(rgb(tokens::CODE_RAIL))
+                            .rounded(px(3.))
                             .overflow_hidden()
-                            .child(d.field.view("推导 LaTeX")),
+                            .child(d.field.view("插入 LaTeX", font, line)),
                     )
                 } else {
                     card = card.child(
                         div()
                             .font_family(code_font())
-                            .line_height(px(19.))
+                            .text_size(px(font))
+                            .line_height(px(font * 1.5))
                             .child(text.clone()),
                     )
                 }
             }
             if *mode != Mode::Source {
                 card = card.child(super::formula::preview(
-                    text,
-                    available,
+                    (text, formula),
+                    style,
                     &id,
                     self.tex.actual_size.get(&id).cloned(),
                     window,
@@ -425,7 +444,7 @@ impl HeronApp {
                         } else if changed {
                             "确认原关联并保存"
                         } else {
-                            "保存推导"
+                            "保存"
                         },
                         true,
                         cx,
@@ -600,7 +619,9 @@ impl HeronApp {
         let mut items = self
             .records()
             .filter(|h| {
-                self.on_current_page(&h.anchor) && draft.and_then(|d| d.id.as_ref()) != Some(&h.id)
+                matches!(&h.record, Record::Formula { .. })
+                    && self.sticky_matches(&h.anchor)
+                    && draft.and_then(|d| d.id.as_ref()) != Some(&h.id)
             })
             .map(|h| (h, false))
             .collect::<Vec<_>>();
@@ -618,10 +639,25 @@ impl HeronApp {
                 true,
             ))
         }
-        if items.is_empty() && !self.tex.cutting {
+        if !self.tex.cutting && !items.iter().any(|(h, _)| self.on_current_page(&h.anchor)) {
             return None;
         }
-        items.sort_by_key(|(h, _)| position(&h.anchor));
+        items.sort_by(|(a, _), (b, _)| {
+            let key = |h: &Hit| match &h.anchor {
+                StickyAnchor::Paper { page, y_ppm, .. } => (*page, *y_ppm),
+                _ => unreachable!(),
+            };
+            key(a).cmp(&key(b)).then(a.id.cmp(&b.id))
+        });
+        let mut cache = self.tex.paper_math.borrow_mut();
+        let inputs = items
+            .iter()
+            .map(|(hit, _)| match &hit.record {
+                Record::Formula { text, .. } => text.as_str(),
+                _ => unreachable!(),
+            })
+            .collect::<Vec<_>>();
+        let formulas = cache.parse(&inputs);
         let info = pdf.document.pages()[pdf.current_page];
         let aspect = info.width / info.height;
         let mut stack = div().w_full().flex().flex_col().bg(rgb(PANEL));
@@ -650,12 +686,31 @@ impl HeronApp {
             );
         }
         let mut start = 0;
-        for (hit, editing) in items {
+        let pane = self
+            .reading_pair
+            .as_ref()
+            .map_or(self.tex.standalone_width, |p| p.paper_pane_width());
+        let page_width = (f32::from(pane) - 24.).max(100.);
+        for ((hit, editing), formula) in items.into_iter().zip(formulas) {
+            if !self.on_current_page(&hit.anchor) {
+                continue;
+            }
             let y = position(&hit.anchor);
             if y > start {
                 stack = stack.child(self.paper_slice(image, aspect, start, y, cx))
             }
-            stack = stack.child(self.insert_card(hit, editing, window, cx));
+            let (em, right) = pdf
+                .texts
+                .get(&pdf.current_page)
+                .and_then(|text| text.body_metrics_at(y as f32 / UNITS))
+                .unwrap_or((10. / info.height, 0.825));
+            let style = super::formula::PaperType {
+                font: (em * page_width / aspect).max(6.),
+                measure: page_width * (2. * right - 1.),
+                // Card padding and a small rounding allowance at fractional DPI.
+                available: px((page_width - 32.).max(100.)),
+            };
+            stack = stack.child(self.insert_card(hit, editing, formula, style, window, cx));
             start = y;
         }
         if start < 1_000_000 {

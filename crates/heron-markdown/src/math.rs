@@ -1,4 +1,7 @@
 mod environments;
+mod macros;
+mod numbering;
+use numbering::{Numbers, RowNumber};
 
 pub const MAX_MATH_DEPTH: usize = 64;
 pub const MAX_MATH_TOKENS: usize = 100_000;
@@ -14,21 +17,57 @@ pub struct MathFormula {
 
 impl MathFormula {
     pub fn parse(latex: &str, display: bool) -> Self {
-        let trimmed = latex.trim();
-        let mut parser = MathParser::new(latex, display);
-        let layout = if trimmed.is_empty() {
-            parser.diagnostic(MathDiagnosticKind::Empty, "公式内容为空", None);
-            MathLayout::default()
-        } else {
-            parser.parse_root()
-        };
-        let fallback_text = layout.plain_text();
-        Self {
-            latex: trimmed.to_string(),
-            display,
-            fallback_text,
-            layout,
-            diagnostics: parser.diagnostics,
+        Self::parse_all(&[latex], display).pop().unwrap()
+    }
+
+    /// Parse inserts in paper order. A new invocation starts a fresh macro and label scope.
+    pub fn parse_paper(inputs: &[&str]) -> Vec<Self> {
+        Self::parse_all(inputs, true)
+    }
+
+    fn parse_all(inputs: &[&str], display: bool) -> Vec<Self> {
+        let mut numbers = Numbers::default();
+        loop {
+            let mut defs = macros::Macros::default();
+            let mut formulas = Vec::with_capacity(inputs.len());
+            for &latex in inputs {
+                let mut formula = Self {
+                    latex: latex.trim().to_owned(),
+                    display,
+                    layout: MathLayout::default(),
+                    fallback_text: String::new(),
+                    diagnostics: vec![],
+                };
+                let snapshot = defs.clone();
+                let before = numbers.count;
+                match defs.expand(latex) {
+                    Ok(expanded) => {
+                        let mut parser = MathParser::new(expanded, display, &mut numbers);
+                        formula.layout = parser.parse_root();
+                        formula.diagnostics = parser.diagnostics;
+                        formula.fallback_text = formula.layout.plain_text();
+                    }
+                    Err(issue) => formula.diagnostics.push(issue),
+                }
+                // Reference resolution must not shift the numbers assigned on the first pass.
+                if formula
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.kind != MathDiagnosticKind::UnresolvedReference)
+                {
+                    defs = snapshot;
+                    numbers.rollback(before);
+                }
+                numbers.added.clear();
+                formulas.push(formula);
+            }
+            if !numbers.has_refs || numbers.known.is_some() {
+                return formulas;
+            }
+            numbers = Numbers {
+                known: Some(numbers.labels),
+                ..Numbers::default()
+            };
         }
     }
 
@@ -62,6 +101,7 @@ pub enum MathNode {
         limits: bool,
     },
     Matrix {
+        numbers: Vec<Option<String>>,
         columns: Vec<MathAlignment>,
         left: char,
         right: char,
@@ -169,6 +209,9 @@ pub struct MathDiagnostic {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MathDiagnosticKind {
+    InvalidMacro,
+    InvalidNumber,
+    UnresolvedReference,
     UnknownCommand,
     UnsupportedEnvironment,
     UnbalancedGroup,
@@ -194,7 +237,11 @@ struct SequenceResult {
     right_delimiter: Option<String>,
 }
 
-struct MathParser {
+struct MathParser<'a> {
+    numbers: &'a mut Numbers,
+    row: RowNumber,
+    offsets: Vec<usize>,
+    declared: bool,
     display: bool,
     characters: Vec<char>,
     index: usize,
@@ -204,11 +251,15 @@ struct MathParser {
     stopped_for_complexity: bool,
 }
 
-impl MathParser {
-    fn new(source: &str, display: bool) -> Self {
+impl<'a> MathParser<'a> {
+    fn new(source: macros::Expansion, display: bool, numbers: &'a mut Numbers) -> Self {
         Self {
             display,
-            characters: source.chars().collect(),
+            numbers,
+            row: RowNumber::default(),
+            characters: source.chars,
+            offsets: source.offsets,
+            declared: source.declared,
             index: 0,
             diagnostics: Vec::new(),
             depth: 0,
@@ -234,7 +285,7 @@ impl MathParser {
         command: Option<String>,
     ) {
         self.diagnostics.push(MathDiagnostic {
-            offset,
+            offset: self.offsets[offset],
             kind,
             message: message.into(),
             command,
@@ -255,12 +306,21 @@ impl MathParser {
                 None,
             );
         }
-        if result.nodes.is_empty() && self.diagnostics.is_empty() {
+        if result.nodes.is_empty() && !self.declared && self.diagnostics.is_empty() {
             self.diagnostic(MathDiagnosticKind::Empty, "公式内容为空", None);
         }
-        MathLayout {
-            nodes: result.nodes,
-        }
+        let nodes = if let Some(number) = self.finish_number(false) {
+            vec![MathNode::Matrix {
+                left: ' ',
+                right: ' ',
+                columns: vec![MathAlignment::Center],
+                rows: vec![vec![self.row_node(result.nodes)]],
+                numbers: vec![Some(number)],
+            }]
+        } else {
+            result.nodes
+        };
+        MathLayout { nodes }
     }
 
     fn take(&mut self, ascii: &str) -> bool {
@@ -462,6 +522,7 @@ impl MathParser {
                 let bottom = self.parse_argument();
                 self.bump_token();
                 MathNode::Matrix {
+                    numbers: vec![],
                     columns: vec![MathAlignment::Center],
                     left: '(',
                     right: ')',
@@ -565,17 +626,8 @@ impl MathParser {
             "qquad" => MathNode::Space { em_hundredths: 200 },
             "enspace" => MathNode::Space { em_hundredths: 50 },
             "thinspace" => MathNode::Space { em_hundredths: 17 },
-            "label" => {
-                let label = self.parse_raw_text_argument();
-                if label.trim().is_empty() {
-                    self.diagnostic_at(
-                        start_command,
-                        MathDiagnosticKind::MissingArgument,
-                        "缺少公式标签",
-                        None,
-                    );
-                }
-                MathNode::Row(vec![])
+            "label" | "tag" | "notag" | "nonumber" | "eqref" | "ref" => {
+                self.number_command(&name, start_command)
             }
             "begin" => self.environment(start_command),
             "end" => {
@@ -588,8 +640,9 @@ impl MathParser {
                 );
                 MathNode::Row(vec![])
             }
-            "displaystyle" | "textstyle" | "scriptstyle" | "scriptscriptstyle" | "nonumber"
-            | "notag" => MathNode::Space { em_hundredths: 0 },
+            "displaystyle" | "textstyle" | "scriptstyle" | "scriptscriptstyle" => {
+                MathNode::Space { em_hundredths: 0 }
+            }
             _ => {
                 if let Some(symbol) = named_symbol(&name) {
                     self.text_node(symbol.to_string())

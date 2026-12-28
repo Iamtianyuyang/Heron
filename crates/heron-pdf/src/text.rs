@@ -113,6 +113,44 @@ impl PageText {
         }
     }
 
+    /// Return the median em height near the insertion and a robust right edge
+    /// for the page's body text, in normalized page coordinates.
+    pub fn body_metrics_at(&self, y: f32) -> Option<(f32, f32)> {
+        let mut letters = Vec::new();
+        let mut nearby = Vec::new();
+        let mut edges = Vec::new();
+        for (run, glyph) in self.runs.iter().zip(&self.metrics) {
+            if !(0.005..=0.045).contains(&glyph.em_y) || !run.text.chars().any(char::is_alphabetic)
+            {
+                continue;
+            }
+            letters.push(glyph.em_y);
+            if (glyph.baseline - y).abs() < 0.075 {
+                nearby.push(glyph.em_y);
+            }
+            if (0.7..=0.97).contains(&run.rect.right()) {
+                edges.push(run.rect.right());
+            }
+        }
+        let candidates = if nearby.len() >= 32 {
+            &mut nearby
+        } else {
+            &mut letters
+        };
+        if candidates.len() < 8 {
+            return None;
+        }
+        let middle = candidates.len() / 2;
+        let height = *candidates.select_nth_unstable_by(middle, f32::total_cmp).1;
+        let right = if edges.len() >= 32 {
+            let rank = edges.len() * 98 / 100;
+            *edges.select_nth_unstable_by(rank, f32::total_cmp).1
+        } else {
+            0.825
+        };
+        Some((height, right))
+    }
+
     pub fn runs(&self) -> &[TextRun] {
         &self.runs
     }
@@ -543,6 +581,23 @@ mod tests {
                 height: 0.02,
             },
         }
+    }
+
+    #[test]
+    fn body_em_uses_nearby_text_then_falls_back_to_page() {
+        let mut runs = vec![run("a", 0.1, 0.3); 40];
+        runs.extend(vec![run("b", 0.1, 0.8); 90]);
+        let mut page = PageText::new(runs);
+        for (i, m) in page.metrics.iter_mut().enumerate() {
+            m.em_y = match i {
+                0..=5 => 0.026,
+                6..=39 => 0.012,
+                _ => 0.015,
+            };
+        }
+        assert_eq!(page.body_metrics_at(0.3), Some((0.012, 0.825)));
+        assert_eq!(page.body_metrics_at(0.5), Some((0.015, 0.825)));
+        assert_eq!(PageText::new(vec![]).body_metrics_at(0.5), None);
     }
 
     #[test]

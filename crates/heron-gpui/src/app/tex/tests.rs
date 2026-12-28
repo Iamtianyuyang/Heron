@@ -262,3 +262,20 @@ fn oversized_atoms_fit_without_changing_the_insert(cx: &mut TestAppContext) {
         click(v, "tex-scale-");
     }
 }
+
+#[test]
+fn paper_preview_recomputes_references_when_content_or_order_changes() {
+    use heron_markdown::MathNode;
+    let mut cache = formula::PaperMath::default();
+    let first = r"\newcommand{\X}{x}\begin{equation}\X\label{a}\end{equation}";
+    let second = r"\begin{equation}y=\X+\eqref{a}\end{equation}";
+    let rendered = cache.parse(&[first, second]);
+    assert_eq!(rendered[1].fallback_text, "y=x+(1)");
+    assert!(
+        matches!(&rendered[1].layout.nodes[0], MathNode::Matrix{numbers,..} if numbers[0].as_deref()==Some("(2)"))
+    );
+    let changed = first.replace("{x}", "{z}");
+    assert_eq!(cache.parse(&[&changed, second])[1].fallback_text, "y=z+(1)");
+    assert!(!cache.parse(&[second, first])[0].is_valid());
+    assert!(!cache.parse(&[second])[0].is_valid());
+}

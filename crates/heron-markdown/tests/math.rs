@@ -37,6 +37,7 @@ x_i^2 & x_i\ge 0 \\ % a comment with & and \\
         right,
         columns,
         rows,
+        ..
     } = &rhs[1]
     else {
         panic!()

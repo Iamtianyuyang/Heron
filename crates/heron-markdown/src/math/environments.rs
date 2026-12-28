@@ -3,7 +3,7 @@ use super::{
     MathDiagnosticKind, MathNode, MathParser, StopMode,
 };
 
-impl MathParser {
+impl MathParser<'_> {
     pub(super) fn environment(&mut self, start: usize) -> MathNode {
         let name = self.parse_raw_text_argument();
         let mut columns = Vec::new();
@@ -54,7 +54,20 @@ impl MathParser {
                 };
             }
         };
-        let rows = self.nested(|parser| parser.parse_grid(&name));
+        // An inner aligned, split or cases shares the surrounding equation's label.
+        let numbered = matches!(
+            name.as_str(),
+            "equation" | "equation*" | "align" | "align*" | "gather" | "gather*"
+        );
+        let outer = numbered.then(|| std::mem::take(&mut self.row));
+        let mut numbers = vec![];
+        let rows = self.nested(|parser| parser.parse_grid(&name, numbered, &mut numbers));
+        if let Some(row) = outer {
+            self.row = row;
+        }
+        if numbers.iter().all(Option::is_none) {
+            numbers.clear();
+        }
         let count = rows.first().map_or(0, Vec::len);
         let max_cols = match name.as_str() {
             "cases" | "split" => 2,
@@ -85,6 +98,7 @@ impl MathParser {
             });
         }
         MathNode::Matrix {
+            numbers,
             columns,
             left,
             right,
@@ -94,7 +108,12 @@ impl MathParser {
 
     // Reuse this parser so nested groups and matrices own their separators
     // and the document-wide depth and token limits still apply.
-    fn parse_grid(&mut self, name: &str) -> Vec<Vec<MathNode>> {
+    fn parse_grid(
+        &mut self,
+        name: &str,
+        numbered: bool,
+        numbers: &mut Vec<Option<String>>,
+    ) -> Vec<Vec<MathNode>> {
         let mut rows = Vec::new();
         let mut row = Vec::new();
         let mut cols = 0;
@@ -118,6 +137,9 @@ impl MathParser {
                 continue;
             }
             if !row.is_empty() {
+                if numbered {
+                    numbers.push(self.finish_number(!name.ends_with('*')));
+                }
                 rows.push(std::mem::take(&mut row));
             }
             if end {
