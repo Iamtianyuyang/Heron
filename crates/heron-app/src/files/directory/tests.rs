@@ -237,3 +237,21 @@ fn redirected_directories_are_not_listed_or_reachable() {
     assert!(context.child("redirect/test.txt", &cancelled).is_err());
     assert!(read_text_file(session.root(), "redirect/test.txt").is_err());
 }
+
+#[test]
+fn exchange_file_is_not_a_document_in_either_tree_listing() {
+    let (_temp, mut session) = setup();
+    session.export_yaml().unwrap();
+    let path = session.root().join(heron_domain::LINKS_PATH);
+    assert!(path.exists());
+    fs::write(session.root().join("theory/notes.md"), "keep").unwrap();
+    let entries = session.list_directory("theory").unwrap().entries;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "notes.md");
+    let page = session
+        .directory_context()
+        .page("theory", None, &AtomicBool::new(false))
+        .unwrap();
+    assert_eq!(page.entries, entries);
+    session.import_yaml().unwrap();
+}

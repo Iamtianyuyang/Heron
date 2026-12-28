@@ -36,7 +36,7 @@ pub use preferences::{
     StrokeMode,
 };
 mod region_link;
-mod research_copy;
+pub(crate) mod research_copy;
 mod source_drafts;
 pub use source_drafts::{SourceDraft, SourceDraftPath};
 mod stickies;
@@ -1011,7 +1011,15 @@ impl Database {
         project_key: &str,
     ) -> Result<Vec<MarginPosition>, WorkspaceError> {
         let connection = self.connect().map_err(WorkspaceError::Database)?;
-        require_project(&connection, project_key)?;
+        let snapshot = connection.unchecked_transaction()?;
+        Self::read_margin_positions(&snapshot, project_key)
+    }
+
+    fn read_margin_positions(
+        connection: &Connection,
+        project_key: &str,
+    ) -> Result<Vec<MarginPosition>, WorkspaceError> {
+        require_project(connection, project_key)?;
         let mut statement = connection.prepare(
             "SELECT document_path, note_key, page, x, y, width, height, inline, updated_at
              FROM workspace_margin_positions
@@ -1126,7 +1134,15 @@ impl Database {
 
     pub fn load_registry(&self, project_key: &str) -> Result<LoadedRegistry, WorkspaceError> {
         let connection = self.connect().map_err(WorkspaceError::Database)?;
-        let state = require_project(&connection, project_key)?;
+        let snapshot = connection.unchecked_transaction()?;
+        Self::read_registry(&snapshot, project_key)
+    }
+
+    fn read_registry(
+        connection: &Connection,
+        project_key: &str,
+    ) -> Result<LoadedRegistry, WorkspaceError> {
+        let state = require_project(connection, project_key)?;
         if !state.loaded {
             let mut file = LinksFile::default();
             file.schema = state.registry_schema;
@@ -1171,7 +1187,7 @@ impl Database {
                 ));
             }
         }
-        let custom_ports = ports::read_custom_ports(&connection, project_key)?;
+        let custom_ports = ports::read_custom_ports(connection, project_key)?;
         let mut file = LinksFile {
             schema: state.registry_schema,
             regions,
@@ -2054,20 +2070,27 @@ impl Database {
             if let Some(expected) = expected_revision {
                 check_revision(&state, expected)?;
             }
+            if expected_revision.is_none() && state.loaded {
+                return Err(WorkspaceError::Validation(
+                    "项目已有本机关联，请确认后再导入。".into(),
+                ));
+            }
             // Only the first open of an uninitialized project can start from
             // an absent interchange file. Re-check inside the write transaction.
-            if read.hash.is_none() && (state.loaded || expected_revision.is_some()) {
+            if read.hash.is_none() && expected_revision.is_some() {
                 return Err(WorkspaceError::Validation(
                     "未找到 theory/links.yaml，数据库中的关联和撤销记录已保留。".into(),
                 ));
             }
-            write_all_records(connection, project_key, &file)?;
-            clear_changes(connection, project_key)?;
+            if read.hash.is_some() {
+                write_all_records(connection, project_key, &file)?;
+                clear_changes(connection, project_key)?;
+            }
             connection.execute(
                 "UPDATE workspace_projects
                  SET loaded = 1, registry_revision = ?2, registry_schema = ?3,
                      last_import_hash = ?4, last_export_hash = ?4,
-                     last_imported_at = ?5, updated_at = ?5
+                     last_imported_at = CASE WHEN ?4 IS NOT NULL THEN ?5 END, updated_at = ?5
                  WHERE project_key = ?1",
                 params![
                     project_key,

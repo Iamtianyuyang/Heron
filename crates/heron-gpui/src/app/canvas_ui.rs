@@ -1713,49 +1713,6 @@ impl HeronApp {
         cx.notify();
     }
 
-    pub(super) fn canvas_return_label(&self) -> &'static str {
-        if self.canvas.return_pair.is_some() {
-            "返回论文与代码"
-        } else {
-            "返回文档"
-        }
-    }
-
-    pub(super) fn canvas_return_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let label = self.canvas_return_label();
-        super::design::controls::press_button(
-            div()
-                .id("canvas-return")
-                .debug_selector(|| "canvas-return".into())
-                .role(gpui::Role::Button)
-                .aria_label(label)
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(tokens::GRID))
-                .h(px(tokens::ROW))
-                .px(px(2. * tokens::GRID))
-                .rounded(px(tokens::CONTROL_RADIUS))
-                .text_size(px(tokens::BODY))
-                .text_color(rgb(ACCENT))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .bg(rgb(ACCENT_SOFT))
-                .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
-                .cursor_pointer()
-                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
-                    window.prevent_default()
-                })
-                .child(super::design::icons::Icon::Back.draw(16., ACCENT))
-                .child(label),
-            cx.listener(|app, _, window, cx| {
-                if app.canvas.active {
-                    app.toggle_canvas_from_control(window, cx);
-                }
-            }),
-        )
-        .into_any_element()
-    }
-
     pub(super) fn render_canvas(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         div()
             .flex_1()

@@ -53,14 +53,14 @@ fn research_copy_retains_unexported_links_notes_selection_and_independent_baseli
     assert!(!source.data_dir().join(LOCAL_COPY_DIR).exists());
     assert!(!source.data_dir().join("research-snapshots").exists());
     assert_eq!(source.research_copy_baseline().unwrap(), None);
-    assert_eq!(plan.file_count(), 4);
+    assert_eq!(plan.file_count(), 3);
     assert!(plan.bytes() > 0);
     let confirmed = source.research_copy_context().unwrap();
     let receipt = confirmed.create(&plan).unwrap();
     assert_eq!(receipt.root, plan.destination());
     assert!(!receipt.root.join(".git").exists());
     assert!(!receipt.root.join(".env").exists());
-    assert_eq!(fs::read(receipt.root.join(LINKS_PATH)).unwrap(), yaml);
+    assert!(!receipt.root.join(LINKS_PATH).exists());
     let mut copy = open_project(&receipt.root, source.data_dir()).unwrap();
     assert_ne!(copy.project_key(), source.project_key());
     assert_eq!(copy.registry().file, source.registry().file);
@@ -168,4 +168,121 @@ fn research_copy_rejects_nested_profile_and_occupied_parent() {
     let nested = open_project(source.root(), &source.root().join("profile")).unwrap();
     assert!(nested.research_copy_context().unwrap().preview().is_err());
     assert!(!nested.data_dir().join(LOCAL_COPY_DIR).exists());
+}
+
+#[test]
+fn project_snapshot_freezes_sqlite_even_when_exchange_file_is_stale() {
+    let (_temp, mut source) = fixture();
+    let context = SnapshotContext::from_session(&source).unwrap();
+    let generation = source.generation();
+    let yaml = source.root().join(LINKS_PATH);
+    fs::write(&yaml, "broken: [").unwrap();
+    let original = source.registry().file.clone();
+    let base = context.capture(generation, false).unwrap();
+    assert!(!base.files.contains_key(LINKS_PATH));
+    assert_eq!(fs::read_to_string(&yaml).unwrap(), "broken: [");
+    fs::remove_file(&yaml).unwrap();
+    assert_eq!(context.preview(generation).unwrap().id, base.id);
+    source.remove_link("link_a").unwrap();
+    let newer = context.capture(generation, false).unwrap();
+    assert_ne!(newer.id, base.id);
+    assert_eq!(newer.files, base.files);
+    assert!(context.compare(generation, &base).unwrap().records_changed);
+    assert_eq!(base.records.as_ref().unwrap().links, 1);
+    assert_eq!(newer.records.as_ref().unwrap().links, 0);
+    assert!(!yaml.exists());
+    let fork = context.fork(generation, &base.id, "frozen", None).unwrap();
+    assert!(!fork.join(LINKS_PATH).exists());
+    let mut copy = open_project(&fork, source.data_dir()).unwrap();
+    assert_eq!(copy.registry().file, original);
+    assert_eq!(copy.margin_positions(), source.margin_positions());
+    assert!(copy.undo().is_err());
+    copy.export_yaml().unwrap();
+    assert!(fork.join(LINKS_PATH).exists());
+    assert!(source.registry().file.links.is_empty());
+    source.undo().unwrap();
+    assert_eq!(source.registry().file, original);
+    assert!(!yaml.exists());
+}
+
+#[test]
+fn snapshot_and_research_copy_preserve_independent_pdf_marks_and_source_notes() {
+    let (_temp, mut source) = fixture();
+    let key = source.project_key();
+    let context = SnapshotContext::from_session(&source).unwrap();
+    let generation = source.generation();
+    let before = context.capture(generation, false).unwrap();
+    let (state, _, _) =
+        source
+            .database
+            .write_annotation(
+                key,
+                source.state().registry_revision,
+                None,
+                AnnotationChange::Create {
+                    draft: PdfAnnotationDraft {
+                        path: PAPER.into(),
+                        digest: heron_store::sha256_hex(
+                            &fs::read(source.root().join(PAPER)).unwrap(),
+                        ),
+                        page: 1,
+                        page_count: 1,
+                        color: AnnotationColor::Yellow,
+                        shape: AnnotationShape::Highlight {
+                            rects: vec![
+                                AnnotationRect::from_normalized(0.12, 0.24, 0.4, 0.03).unwrap()
+                            ],
+                        },
+                        thickness_ppm: 0,
+                        excerpt: "保留标注".into(),
+                    },
+                },
+                || Ok(()),
+            )
+            .unwrap();
+    let annotated = context.capture(generation, false).unwrap();
+    assert_ne!(before.id, annotated.id);
+    source
+        .database
+        .write_sticky(
+            key,
+            state.registry_revision,
+            None,
+            StickyChange::Create {
+                body: "保留便签".into(),
+                anchor: StickyAnchor::Source {
+                    path: CODE.into(),
+                    file_hash: format!("sha256:{}", heron_store::sha256_hex(b"torch.softmax")),
+                    line: 1,
+                    column_utf16: 1,
+                    dx_milli: 0,
+                    dy_milli: 0,
+                },
+            },
+            || Ok(()),
+        )
+        .unwrap();
+    source.reload().unwrap();
+    let saved = context.capture(generation, false).unwrap();
+    assert_ne!(saved.id, annotated.id);
+    let summary = saved.records.as_ref().unwrap();
+    assert_eq!((summary.annotations, summary.stickies), (1, 1));
+    let research = source.research_copy_context().unwrap();
+    let local = research.create(&research.preview().unwrap()).unwrap();
+    let fork = context
+        .fork(generation, &saved.id, "annotated", None)
+        .unwrap();
+    for path in [&local.root, &fork] {
+        let copy = open_project(path, source.data_dir()).unwrap();
+        assert_eq!(copy.annotations(), source.annotations());
+        assert_eq!(copy.stickies(), source.stickies());
+        assert_eq!(copy.registry().file, source.registry().file);
+        assert!(!path.join(LINKS_PATH).exists());
+    }
+    let old = context.fork(generation, &before.id, "prior", None).unwrap();
+    let copy = open_project(&old, source.data_dir()).unwrap();
+    assert!(copy.annotations().is_empty());
+    assert!(copy.stickies().is_empty());
+    assert_eq!(source.annotations().len(), 1);
+    assert_eq!(source.stickies().len(), 1);
 }

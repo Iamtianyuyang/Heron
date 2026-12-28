@@ -247,7 +247,7 @@ fn snapshot_capture_diff_restore_and_open_fork(cx: &mut TestAppContext) {
     pump_snapshot_until(cx, &app, |app| {
         app.snapshot_ui.base.is_some() && !app.snapshot_ui.capturing
     });
-    assert!(fixture.project.join("theory/links.yaml").is_file());
+    assert!(!fixture.project.join("theory/links.yaml").exists());
     let base_id = app.read_with(&*cx, |app, _| {
         app.snapshot_ui.base.as_ref().unwrap().id.clone()
     });
@@ -385,7 +385,7 @@ fn snapshot_capture_diff_restore_and_open_fork(cx: &mut TestAppContext) {
         "# Note\n"
     );
     assert!(!fork.join("code/added.py").exists());
-    assert!(fork.join("theory/links.yaml").is_file());
+    assert!(!fork.join("theory/links.yaml").exists());
 
     let previous_generation = app.read_with(&*cx, |app, _| app.snapshot_generation);
     click_snapshot(cx, "snapshot-open-fork");

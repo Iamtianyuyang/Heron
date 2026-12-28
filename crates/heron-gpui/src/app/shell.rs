@@ -141,7 +141,6 @@ impl HeronApp {
                 self.center_view,
                 self.session.is_some(),
                 compact,
-                self.reading_pair.is_some() || self.canvas.return_pair.is_some(),
                 cx,
             ))
             .when_some(

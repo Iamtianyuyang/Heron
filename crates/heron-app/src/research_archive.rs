@@ -282,7 +282,10 @@ impl SnapshotContext {
         self.accept_generation(current_generation)?;
         let root = self.current_root_for_archive()?;
         let summary = validate_research_archive(records)?;
-        let snapshot = self.preview(current_generation)?;
+        let snapshot = crate::snapshots::project_snapshot(
+            heron_store::workcopy::snapshot::inventory(&root).map_err(AppError::Validation)?,
+            heron_store::project_git_state(&root),
+        );
         let blocked = blocked_drafts
             .iter()
             .map(|path| path.to_lowercase())
@@ -455,7 +458,7 @@ mod tests {
     #[test]
     fn archive_preview_export_inspect_and_change_detection() {
         let (temp, root, data, context) = setup();
-        let preview = context.preview(7).unwrap();
+        let preview = heron_store::workcopy::snapshot::inventory(context.root()).unwrap();
         let records = archive(&preview.id);
         assert!(context
             .preview_archive(7, &records, &["code/a.py".to_string()])
@@ -502,7 +505,7 @@ mod tests {
 
         fs::write(copy.join("code/a.py"), "print('changed')\n").unwrap();
         assert!(copy_context.inspect_archive(21).unwrap().unwrap().changed);
-        let next_preview = copy_context.preview(21).unwrap();
+        let next_preview = heron_store::workcopy::snapshot::inventory(copy_context.root()).unwrap();
         let out_parent = temp.path().join("out");
         fs::create_dir_all(&out_parent).unwrap();
         let wrong = "0".repeat(64);
@@ -559,7 +562,7 @@ mod tests {
     #[test]
     fn archive_export_rejects_stale_snapshot_without_creating_destination() {
         let (_temp, root, data, context) = setup();
-        let preview = context.preview(7).unwrap();
+        let preview = heron_store::workcopy::snapshot::inventory(context.root()).unwrap();
         let records = archive(&preview.id);
         let plan = context.preview_archive(7, &records, &[]).unwrap();
         fs::write(root.join("code/a.py"), "print('new')\n").unwrap();

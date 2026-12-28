@@ -97,7 +97,7 @@ impl DirectoryContext {
             _ => {
                 let after = cursor.and_then(|cursor| cursor.window.entries.last());
                 let window = select_children(
-                    children(&directory)?,
+                    children(&directory, relative)?,
                     after,
                     WINDOW_SIZE,
                     relative.is_empty(),
@@ -136,5 +136,5 @@ fn checked_directory(root: &Path, relative: &str) -> Result<PathBuf, AppError> {
 
 pub fn list_directory(root: &Path, relative: &str) -> Result<DirectoryListing, AppError> {
     let directory = checked_directory(&canonical_root(root)?, relative)?;
-    Ok(entries::listing(children(&directory)?, relative))
+    Ok(entries::listing(children(&directory, relative)?, relative))
 }

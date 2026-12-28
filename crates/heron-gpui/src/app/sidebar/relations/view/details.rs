@@ -220,7 +220,7 @@ impl HeronApp {
             focused,
         )
         .h(px(state.link_height() - 2.))
-        .px(px(6.))
+        .px(px(tokens::GRID))
         .on_click(
             cx.listener(move |app, _, window, cx| app.activate_relation(cursor, false, window, cx)),
         )
@@ -239,7 +239,7 @@ impl HeronApp {
                         .gap(px(6.))
                         .w_full()
                         .min_w(px(0.))
-                        .child(Icon::Code.draw(14., color))
+                        .child(Icon::Code.draw(16., color))
                         .child(
                             div()
                                 .flex_1()
@@ -261,7 +261,7 @@ impl HeronApp {
                         .w_full()
                         .min_w(px(0.))
                         .items_center()
-                        .text_color(rgb(color))
+                        .text_color(rgb(MUTED))
                         .font_family(code_font())
                         .text_size(px(tokens::CAPTION))
                         .child(
@@ -273,7 +273,7 @@ impl HeronApp {
                                 .text_ellipsis_middle()
                                 .child(symbol.to_owned()),
                         )
-                        .child(div().flex_none().child(range)),
+                        .child(div().flex_none().text_color(rgb(color)).child(range)),
                 ),
         );
         Some(

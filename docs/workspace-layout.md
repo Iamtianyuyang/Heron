@@ -27,9 +27,9 @@ The [window](../crates/heron-gpui/src/app.rs) draws the global bar, one workspac
 
 ## Returning to the document
 
-The first page button stays in the same place. On another page it reads **返回对照** when a paper and source are open together, or **返回文档** for a single document. Compact windows use a back arrow and the destination.
+The first page button always reads **文档**. Its position and label stay fixed when switching pages or resizing the window.
 
-**画布** keeps the current document open. Use **← 返回论文与代码** above the canvas, the sidebar's **返回**, or the **文档** page button. A single document has **← 返回文档**. On a single PDF, **对照** opens the source comparison. Escape dismisses an active interaction or a new selection before it leaves the canvas. Save or cancel unfinished edits first.
+**画布** toggles the canvas for the current document. Select **文档** to resume the same document or pair. On a single PDF, **对照** opens the source comparison. Escape dismisses an active interaction or a new selection before it leaves the canvas. Save or cancel unfinished edits first.
 
 ## Reading across columns
 

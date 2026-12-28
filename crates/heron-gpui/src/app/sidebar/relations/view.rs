@@ -11,7 +11,7 @@ fn heading(text: &'static str, count: usize) -> gpui::Div {
         .h(px(tokens::BAR))
         .flex()
         .items_center()
-        .gap(px(8.))
+        .gap(px(tokens::GRID * 2.))
         .px(px(tokens::SECTION_GAP))
         .text_color(rgb(TEXT))
         .child(
@@ -48,11 +48,11 @@ fn entry(
         .min_w(px(0.))
         .gap(px(8.))
         .text_size(px(tokens::BODY))
-        .text_color(rgb(if selected { ACCENT } else { TEXT }))
+        .text_color(rgb(TEXT))
         .rounded(px(tokens::CONTROL_RADIUS))
         .border_2()
         .border_color(if focused { rgb(ACCENT) } else { rgba(0) })
-        .when(selected, |item| item.bg(rgb(ACCENT_SOFT)))
+        .when(selected, |item| item.bg(rgb(tokens::NAV_SELECTED)))
         .when(!selected, |item| {
             item.hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
         })
@@ -110,7 +110,7 @@ impl HeronApp {
             .child(
                 div()
                     .flex_none()
-                    .px(px(10.))
+                    .px(px(tokens::SECTION_GAP))
                     .pt(px(tokens::SECTION_GAP))
                     .pb(px(4.))
                     .child(self.relation_search(cx)),
@@ -177,12 +177,11 @@ impl HeronApp {
                         .h(px(tokens::ROW))
                         .flex()
                         .items_center()
-                        .px(px(14.))
-                        .gap(px(10.))
+                        .px(px(tokens::SECTION_GAP))
                         .text_size(px(tokens::CAPTION))
                         .text_color(rgb(if current { ACCENT } else { MUTED }))
                         .child(format!("第 {page} 页"))
-                        .child(div().flex_1().h(px(1.)).bg(rgba(tokens::BORDER_RGBA)))
+                        .when(current, |label| label.font_weight(FontWeight::SEMIBOLD))
                         .into_any_element(),
                 );
             }
@@ -231,8 +230,8 @@ impl HeronApp {
         } else {
             div()
                 .flex_none()
-                .w(px(3.))
-                .h(px(14.))
+                .w(px(8.))
+                .h(px(8.))
                 .rounded_full()
                 .bg(rgb(color))
         };
@@ -241,8 +240,8 @@ impl HeronApp {
         let identity = format!("paper-{}-{}-{id}", version.generation, version.revision);
         let button = entry(identity, format!("region-{id}"), tip, selected, focused)
             .h(px(tokens::ROW))
-            .pl(px(6. + passage.depth as f32 * 8.))
-            .pr(px(8.))
+            .pl(px(tokens::GRID + passage.depth as f32 * tokens::SECTION_GAP))
+            .pr(px(tokens::GRID))
             .on_click(cx.listener(move |app, _, window, cx| {
                 app.activate_relation(cursor, false, window, cx)
             }))
@@ -262,7 +261,15 @@ impl HeronApp {
                     app.open_sidebar_context_menu(event.position, focus, items, window, cx);
                 }),
             )
-            .child(symbol)
+            .child(
+                div()
+                    .w(px(16.))
+                    .flex_none()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .child(symbol),
+            )
             .child(
                 div()
                     .flex_1()
@@ -271,21 +278,21 @@ impl HeronApp {
                     .when(selected, |s| s.font_weight(FontWeight::SEMIBOLD))
                     .child(label),
             )
-            .child(
-                div()
-                    .flex_none()
-                    .min_w(px(12.))
-                    .text_right()
-                    .text_size(px(tokens::CAPTION))
-                    .text_color(rgb(if selected { ACCENT } else { MUTED }))
-                    .child(if marker.is_some() && count == 1 {
-                        String::new()
-                    } else if count == 0 {
-                        "—".into()
-                    } else {
-                        count.to_string()
-                    }),
-            );
+            .when(count != 1, |row| {
+                row.child(
+                    div()
+                        .flex_none()
+                        .min_w(px(12.))
+                        .text_right()
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(if selected { ACCENT } else { MUTED }))
+                        .child(if count == 0 {
+                            "—".into()
+                        } else {
+                            count.to_string()
+                        }),
+                )
+            });
         Some(
             div()
                 .h(px(tokens::ROW))

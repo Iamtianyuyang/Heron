@@ -37,7 +37,6 @@ fn canvas_document_tab_returns_to_the_same_pdf_pair_and_source_position(cx: &mut
     });
     for via in [
         "btn-view-document",
-        "canvas-return",
         "btn-canvas-mode",
         "escape",
         "btn-view-settings",
@@ -52,7 +51,7 @@ fn canvas_document_tab_returns_to_the_same_pdf_pair_and_source_position(cx: &mut
                 view.simulate_keystrokes("escape");
                 view.run_until_parked();
             }
-            "btn-canvas-mode" | "canvas-return" => click(view, via),
+            "btn-canvas-mode" => click(view, via),
             _ => {
                 click_page(view, via);
                 assert!(view.debug_bounds("document-canvas").is_none());
@@ -84,9 +83,7 @@ fn canvas_document_tab_returns_to_the_same_pdf_pair_and_source_position(cx: &mut
 }
 
 #[gpui::test]
-fn canvas_return_is_visible_without_sidebar_and_respects_the_single_document(
-    cx: &mut TestAppContext,
-) {
+fn document_tab_stays_available_without_sidebar_on_single_documents(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let (app, view) =
         cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
@@ -98,17 +95,11 @@ fn canvas_return_is_visible_without_sidebar_and_respects_the_single_document(
     for (width, height) in [(960., 640.), (1440., 900.), (1920., 1080.), (2560., 1440.)] {
         view.simulate_resize(size(px(width), px(height)));
         view.run_until_parked();
-        let back = view
-            .debug_bounds("canvas-return")
-            .expect("visible return control");
-        let canvas = view.debug_bounds("document-canvas").unwrap();
-        let header = view.debug_bounds("document-header").unwrap();
-        assert_eq!(header.intersect(&back), back);
-        let file = view.debug_bounds("document-path").unwrap();
-        assert!(back.right() <= file.left() && file.size.width > px(0.));
-        assert!(back.bottom() <= canvas.top() && back.size.height >= px(24.));
+        assert!(view.debug_bounds("canvas-return").is_none());
+        assert!(view.debug_bounds("btn-view-document").is_some());
+        assert!(view.debug_bounds("document-path").unwrap().size.width > px(0.));
     }
-    click(view, "canvas-return");
+    click_page(view, "btn-view-document");
     app.read_with(&*view, |app, _| {
         assert!(!app.canvas.active);
         assert!(app.reading_pair.is_none());

@@ -121,7 +121,8 @@ impl ResearchCopyContext {
 
     pub fn preview(&self) -> Result<ResearchCopyPlan, AppError> {
         let parent = self.checked_parent()?;
-        let stored = snapshot::inventory(self.snapshot.root()).map_err(AppError::Validation)?;
+        let stored = snapshot::project_inventory(self.snapshot.root(), self.snapshot.data_dir())
+            .map_err(AppError::Validation)?;
         let stamp = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()

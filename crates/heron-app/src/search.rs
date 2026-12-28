@@ -145,7 +145,7 @@ fn search_project_with_budget(
                 _ => continue,
             };
             let encoded_path = relative_path(&root, &canonical);
-            if encoded_path == "theory/links.yaml" {
+            if encoded_path.eq_ignore_ascii_case(heron_domain::LINKS_PATH) {
                 continue;
             }
             scanned += 1;
@@ -255,7 +255,7 @@ fn search_project_paths_with_budget(
                 _ => continue,
             };
             let encoded_path = relative_path(&root, &canonical);
-            if encoded_path == "theory/links.yaml" {
+            if encoded_path.eq_ignore_ascii_case(heron_domain::LINKS_PATH) {
                 continue;
             }
             scanned += 1;

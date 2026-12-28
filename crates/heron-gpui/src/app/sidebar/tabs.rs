@@ -160,7 +160,7 @@ fn sidebar_mode_button(
         .px(px(inset))
         .rounded(px(design::tokens::CONTROL_RADIUS))
         .aria_selected(active)
-        .when(active, |button| button.bg(rgb(tokens::ACCENT_SOFT)))
+        .when(active, |button| button.bg(rgb(tokens::NAV_SELECTED)))
         .hover(|style| style.bg(rgba(design::tokens::HOVER_RGBA)))
         .cursor_pointer()
         .text_size(px(if distribute {
@@ -174,7 +174,7 @@ fn sidebar_mode_button(
         } else {
             gpui::FontWeight::NORMAL
         })
-        .text_color(rgb(if active { ACCENT } else { MUTED }))
+        .text_color(rgb(if active { TEXT } else { MUTED }))
         .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
             window.prevent_default()
         })

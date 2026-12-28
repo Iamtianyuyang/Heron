@@ -215,7 +215,7 @@ fn ddpm_numbered_steps_and_outer_wires_survive_real_paper_reflow(cx: &mut TestAp
     }
     click(view, "btn-sidebar-relations");
     click(view, "btn-canvas-mode");
-    click(view, "canvas-return");
+    click(view, "btn-view-document");
     app.read_with(&*view, |app, _| {
         assert!(page_loaded(app, 3));
         assert_eq!(app.selected_link.as_deref(), Some(step.as_str()));
@@ -247,7 +247,7 @@ fn ddpm_numbered_steps_and_outer_wires_survive_real_paper_reflow(cx: &mut TestAp
     let card = canvas_region_point(&app, view, &training_card);
     view.simulate_click(card, Modifiers::none());
     view.run_until_parked();
-    click(view, "canvas-return");
+    click(view, "btn-view-document");
     app.read_with(&*view, |app, _| {
         assert_eq!(app.selected_link.as_deref(), Some(train.as_str()));
         assert_eq!(app.editor_cursor_position().unwrap().line, 139);

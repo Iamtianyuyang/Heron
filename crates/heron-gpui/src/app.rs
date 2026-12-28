@@ -5033,21 +5033,13 @@ impl HeronApp {
     }
 
     fn canvas_sidebar_button(&self, cx: &mut Context<Self>) -> AnyElement {
-        let (label, icon, hint) = if self.canvas.active {
-            (
-                "返回",
-                design::icons::Icon::Back,
-                self.canvas_return_label(),
-            )
-        } else {
-            ("画布", design::icons::Icon::Canvas, "打开对照画布")
-        };
         design::controls::press_button(
             div()
                 .id("btn-canvas-mode")
                 .debug_selector(|| "btn-canvas-mode".to_string())
                 .role(gpui::Role::Button)
-                .aria_label(hint)
+                .aria_label("画布")
+                .aria_selected(self.canvas.active)
                 .px(px(6.))
                 .gap(px(4.))
                 .h(px(design::tokens::ROW_COMPACT))
@@ -5059,11 +5051,14 @@ impl HeronApp {
                 .text_color(rgb(if self.canvas.active { ACCENT } else { MUTED }))
                 .cursor_pointer()
                 .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
-                .child(icon.draw(15., if self.canvas.active { ACCENT } else { MUTED }))
+                .child(
+                    design::icons::Icon::Canvas
+                        .draw(15., if self.canvas.active { ACCENT } else { MUTED }),
+                )
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                     window.prevent_default()
                 })
-                .child(label),
+                .child("画布"),
             cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
                 this.toggle_canvas_from_control(window, cx);
             }),
@@ -5429,9 +5424,6 @@ impl HeronApp {
                 .debug_selector(|| "document-header".into())
                 .h(px(tokens::BAR))
                 .gap_2()
-                .when(self.canvas.active, |bar| {
-                    bar.child(self.canvas_return_button(cx))
-                })
                 .children(self.render_draft_switch(cx))
                 .child(
                     div()
@@ -8049,7 +8041,7 @@ fn resolve_pdf_path(session: Option<&ProjectSession>, path: &str) -> Result<Path
 }
 
 /// 启动首屏优先打开的论文：`papers/` 下第一份存在的 PDF。
-/// `theory/links.yaml` 里已有区域的那份优先（说明它是被用过的论文），其余按文件名排序。
+/// 当前项目中已有区域的那份优先（说明它是被用过的论文），其余按文件名排序。
 fn paper_pdf(session: &ProjectSession) -> Option<String> {
     let listing = session.list_directory("papers").ok()?;
     if listing.truncated {

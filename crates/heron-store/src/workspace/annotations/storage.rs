@@ -82,6 +82,13 @@ impl Database {
         let connection = self.connect().map_err(WorkspaceError::Database)?;
         let snapshot = connection.unchecked_transaction()?;
         check_revision(&require_project(&snapshot, key)?, revision)?;
+        Self::read_annotations(&snapshot, key)
+    }
+
+    pub(in crate::workspace) fn read_annotations(
+        snapshot: &Connection,
+        key: &str,
+    ) -> Result<Vec<PdfAnnotation>, WorkspaceError> {
         let mut statement = snapshot.prepare(
             "SELECT id, data_json FROM workspace_pdf_annotations
              WHERE project_key = ?1 ORDER BY id",

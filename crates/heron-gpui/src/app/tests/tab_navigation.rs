@@ -30,7 +30,7 @@ fn focused_element_id(view: &mut VisualTestContext) -> Option<String> {
 }
 
 #[gpui::test]
-fn canvas_return_is_a_keyboard_stop_and_activates_with_space_and_enter(cx: &mut TestAppContext) {
+fn canvas_toggle_is_a_keyboard_stop_and_activates_with_space_and_enter(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let (app, view) = open_project_window(cx, &fixture);
     view.simulate_accessibility_activation();
@@ -41,11 +41,11 @@ fn canvas_return_is_a_keyboard_stop_and_activates_with_space_and_enter(cx: &mut 
         for _ in 0..36 {
             view.simulate_keystrokes("tab");
             view.run_until_parked();
-            if focused_element_id(view).is_some_and(|id| id.contains("canvas-return")) {
+            if focused_element_id(view).is_some_and(|id| id.contains("btn-canvas-mode")) {
                 break;
             }
         }
-        assert!(focused_element_id(view).is_some_and(|id| id.contains("canvas-return")));
+        assert!(focused_element_id(view).is_some_and(|id| id.contains("btn-canvas-mode")));
         let back = focused_handle(view).unwrap();
         view.simulate_keystrokes("shift-tab");
         view.run_until_parked();

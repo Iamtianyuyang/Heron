@@ -33,7 +33,6 @@ mod paper;
 
 struct SavedCopy {
     root: PathBuf,
-    yaml: Vec<u8>,
     edited: String,
 }
 
@@ -86,7 +85,7 @@ fn saved_checkpoint<'a>(
     });
     let source = root.join("src/train.py");
     let registry = root.join(LINKS_PATH);
-    let yaml = fs::read(&registry).unwrap();
+    assert!(!registry.exists());
     view.simulate_input("# ");
     click(view, "desk-more");
     click(view, "desk-checkpoint-edit");
@@ -110,14 +109,14 @@ fn saved_checkpoint<'a>(
     view.simulate_keystrokes("ctrl-s");
     finish_request(&app, view);
     assert!(view.debug_bounds("desk-checkpoint-summary").is_some());
-    (app, view, SavedCopy { root, yaml, edited })
+    (app, view, SavedCopy { root, edited })
 }
 
 #[gpui::test]
 fn checkpoint_follows_only_unique_code_and_keeps_notes_and_manual_page(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let original = fs::read(fixture.project.join("src/train.py")).unwrap();
-    let (app, view, SavedCopy { root, yaml, edited }) = saved_checkpoint(cx, &fixture);
+    let (app, view, SavedCopy { root, edited }) = saved_checkpoint(cx, &fixture);
     let source = root.join("src/train.py");
     let registry = root.join(LINKS_PATH);
     click(view, "pdf-prev");
@@ -258,7 +257,7 @@ fn checkpoint_follows_only_unique_code_and_keeps_notes_and_manual_page(cx: &mut 
         assert!(app.excerpt.is_none());
         assert_eq!(app.editor_cursor_position().unwrap().line, 0);
     });
-    assert_eq!(fs::read(registry).unwrap(), yaml);
+    assert!(!registry.exists());
     assert_eq!(
         fs::read(fixture.project.join("src/train.py")).unwrap(),
         original

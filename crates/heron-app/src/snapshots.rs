@@ -118,6 +118,7 @@ static NEXT_TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSnapshot {
+    pub records: Option<snapshot::RecordSummary>,
     pub id: String,
     pub files: BTreeMap<String, String>,
     pub bytes: u64,
@@ -143,6 +144,7 @@ pub struct SnapshotChange {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotDiff {
+    pub records_changed: bool,
     pub current: ProjectSnapshot,
     pub changes: Vec<SnapshotChange>,
 }
@@ -235,7 +237,7 @@ impl SnapshotContext {
         let root = self.current_root()?;
         let before = project_git_state(&root);
         let stored = if preview_only {
-            snapshot::inventory(&root)
+            snapshot::project_inventory(&root, &self.data_dir)
         } else {
             snapshot::capture(&root, &self.data_dir)
         }
@@ -280,7 +282,7 @@ impl SnapshotContext {
         for path in paths {
             let before = base.files.get(&path);
             let after = current.files.get(&path);
-            if before == after {
+            if before == after || path.eq_ignore_ascii_case(heron_domain::LINKS_PATH) {
                 continue;
             }
             let kind = match (before, after) {
@@ -304,7 +306,11 @@ impl SnapshotContext {
                 .cmp(&left.eligible)
                 .then_with(|| left.path.cmp(&right.path))
         });
-        Ok(SnapshotDiff { current, changes })
+        Ok(SnapshotDiff {
+            records_changed: base.records.is_some() && base.records != current.records,
+            current,
+            changes,
+        })
     }
 
     /// Returns the current disk text and the snapshot text for one changed file.
@@ -542,6 +548,7 @@ pub(crate) fn project_snapshot(stored: Snapshot, git: Option<ProjectGitState>) -
     });
     ProjectSnapshot {
         id: stored.id,
+        records: stored.records,
         files: stored.files,
         bytes: stored.total,
         branch: git.branch,
@@ -969,6 +976,7 @@ mod tests {
         fs::write(root.join("theory/note.md"), "# Note\n").unwrap();
         fs::write(root.join("papers/paper.pdf"), b"%PDF-1.4\n").unwrap();
         fs::write(root.join("node_modules/runtime.js"), "runtime").unwrap();
+        crate::open_project(&root, &data).unwrap().close().unwrap();
         let context = SnapshotContext::new(&root, &data, 11).unwrap();
         (temp, root, data, context)
     }

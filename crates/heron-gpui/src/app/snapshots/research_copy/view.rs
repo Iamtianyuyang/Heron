@@ -207,13 +207,7 @@ impl HeronApp {
                         .justify_end()
                         .gap_2()
                         .child(dialog_button(
-                            if diff {
-                                "返回对照"
-                            } else if preview {
-                                "取消"
-                            } else {
-                                "关闭"
-                            },
+                            if preview { "取消" } else { "关闭" },
                             "desk-copy-cancel",
                             ButtonKind::Secondary,
                             &dialog.cancel,

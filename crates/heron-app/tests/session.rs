@@ -233,7 +233,8 @@ fn file_tree_and_bounded_text_reads_encode_legacy_edge_cases() {
     assert!(theory
         .entries
         .iter()
-        .any(|entry| entry.name == "links.yaml"));
+        .all(|entry| entry.name != "links.yaml"));
+    assert!(project.join(LINKS_PATH).is_file());
 
     let gbk = read_text_file(&project, "gbk.txt").unwrap();
     assert_eq!(gbk.text, "中文测试");

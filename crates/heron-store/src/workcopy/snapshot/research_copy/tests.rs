@@ -1,5 +1,5 @@
 use super::*;
-use crate::workcopy::snapshot::inventory;
+use crate::workcopy::snapshot::{project_inventory, tests::register};
 
 #[test]
 fn rejected_checkpoint_does_not_publish_the_snapshot_or_replace_the_previous_pin() {
@@ -12,12 +12,14 @@ fn rejected_checkpoint_does_not_publish_the_snapshot_or_replace_the_previous_pin
     fs::write(source.join("code.py"), "original").unwrap();
     fs::write(source.join("paper.pdf"), b"%PDF").unwrap();
     fs::create_dir_all(data.join(LOCAL_COPY_DIR)).unwrap();
+    register(&source, &data);
     let target = data.join(LOCAL_COPY_DIR).join("test-copy");
-    let baseline = inventory(&source).unwrap().id;
+    let baseline = project_inventory(&source, &data).unwrap().id;
     create(&source, &data, &target, &baseline, |publish| {
         publish().map_err(err)
     })
     .unwrap();
+    register(&target, &data);
     let record = checkpoint::ResearchCheckpoint {
         id: 0,
         snapshot_id: String::new(),
@@ -69,8 +71,9 @@ fn research_copy_rejects_damaged_entries_and_foreign_marker() {
     fs::write(source.join("project.yaml"), "name: test").unwrap();
     fs::write(source.join("code.py"), "original").unwrap();
     fs::create_dir_all(data.join(LOCAL_COPY_DIR)).unwrap();
+    register(&source, &data);
     let target = data.join(LOCAL_COPY_DIR).join("test-copy");
-    let id = inventory(&source).unwrap().id;
+    let id = project_inventory(&source, &data).unwrap().id;
     create(&source, &data, &target, &id, |publish| {
         publish().map_err(err)
     })

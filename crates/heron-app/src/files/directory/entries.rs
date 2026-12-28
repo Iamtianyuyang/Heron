@@ -66,11 +66,15 @@ pub(super) fn checked_location(
 
 type Child = io::Result<Option<TreeEntry>>;
 
-pub(super) fn children(directory: &Path) -> io::Result<impl Iterator<Item = Child>> {
-    Ok(fs::read_dir(directory)?.map(|entry| {
+pub(super) fn children(
+    directory: &Path,
+    relative: &str,
+) -> io::Result<impl Iterator<Item = Child>> {
+    let theory = relative.eq_ignore_ascii_case("theory");
+    Ok(fs::read_dir(directory)?.map(move |entry| {
         let entry = entry?;
         let name = entry.file_name();
-        if hidden(&name) {
+        if hidden(&name) || (theory && name.eq_ignore_ascii_case("links.yaml")) {
             return Ok(None);
         }
         let metadata = entry.metadata()?;

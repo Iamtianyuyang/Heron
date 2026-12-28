@@ -47,7 +47,7 @@ struct Plan {
 }
 
 impl Plan {
-    fn scan(&mut self, root: &Path, rel: &Path) -> Result<(), String> {
+    fn scan(&mut self, root: &Path, rel: &Path, snapshot: bool) -> Result<(), String> {
         if rel.components().count() > 40 {
             return Err("子目录超过 40 层。".into());
         }
@@ -55,7 +55,10 @@ impl Plan {
             let entry = entry.map_err(err)?;
             let name = entry.file_name();
             let part = name.to_str().ok_or("存在无法显示的文件名。")?;
-            if part.starts_with('.')
+            if (snapshot
+                && part.eq_ignore_ascii_case("links.yaml")
+                && rel.as_os_str().eq_ignore_ascii_case("theory"))
+                || part.starts_with('.')
                 || is_runtime_dir(&name)
                 || matches!(part, "dist" | "build" | "__MACOSX")
             {
@@ -72,7 +75,7 @@ impl Plan {
             }
             if meta.is_dir() {
                 self.dirs.push(next.clone());
-                self.scan(root, &next)?;
+                self.scan(root, &next, snapshot)?;
             } else {
                 if !meta.is_file() || meta.len() > FILE_LIMIT || self.total + meta.len() > LIMIT {
                     return Err(
@@ -113,7 +116,7 @@ pub fn create(
         return Err("请使用源文件夹外的新目录，不能覆盖或嵌套。".into());
     }
     let mut plan = Plan::default();
-    plan.scan(&source, Path::new(""))?;
+    plan.scan(&source, Path::new(""), false)?;
     if plan.files.is_empty() {
         return Err("没有可复制的文件。".into());
     }

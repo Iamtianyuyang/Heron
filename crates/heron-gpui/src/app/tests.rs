@@ -5227,12 +5227,7 @@ fn canvas_note_edit_cancel_undo_save_limits_and_restart(cx: &mut TestAppContext)
         "empty canvas note editor placeholder did not shape"
     );
     cx.simulate_input("真实鼠标打开");
-    for action in [
-        "canvas-return",
-        "btn-view-document",
-        "btn-canvas-mode",
-        "btn-view-settings",
-    ] {
+    for action in ["btn-view-document", "btn-canvas-mode", "btn-view-settings"] {
         click(cx, action);
         app.read_with(&*cx, |app, _| {
             assert!(app.canvas.active);

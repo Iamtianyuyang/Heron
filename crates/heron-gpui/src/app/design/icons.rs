@@ -27,7 +27,6 @@ pub(in crate::app) enum Icon {
     Code,
     Note,
     Branch,
-    Back,
     Arrow,
     More,
     Chevron,
@@ -51,7 +50,6 @@ impl Icon {
             Self::Note => path!("M3 4.5A1.5 1.5 0 0 1 4.5 3h11A1.5 1.5 0 0 1 17 4.5v7a1.5 1.5 0 0 1-1.5 1.5H9l-5 4v-4a1.5 1.5 0 0 1-1-1.5zM6.5 6.7h7M6.5 9.7H11"),
             Self::Branch => path!("M6 10h2c3 0 1-5 5-5h1M8 10c3 0 1 5 5 5h1M6 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM18 5a2 2 0 1 1-4 0 2 2 0 0 1 4 0ZM18 15a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z"),
             Self::Arrow => path!("M2 10h15M12 5l5 5-5 5"),
-            Self::Back => path!("M18 10H3m6-6-6 6 6 6"),
             Self::More => path!("M4 9.4a.6.6 0 1 0 0 1.2.6.6 0 0 0 0-1.2ZM10 9.4a.6.6 0 1 0 0 1.2.6.6 0 0 0 0-1.2ZM16 9.4a.6.6 0 1 0 0 1.2.6.6 0 0 0 0-1.2Z"),
             Self::Chevron => path!("m5 8 5 5 5-5"),
         };

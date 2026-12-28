@@ -154,7 +154,7 @@ impl HeronApp {
             || self.canvas.active
             || self.center_view != CenterView::Document
         {
-            Some("请先返回对照阅读")
+            Some("请先打开论文与代码")
         } else {
             None
         }

@@ -16,21 +16,14 @@ pub(crate) const TITLE: f32 = 16.;
 pub(crate) const CODE: f32 = 12.5;
 pub(crate) const CODE_LINE: f32 = 20.;
 pub(crate) const CODE_GUTTER: f32 = 60.;
-// 编辑器上下内边距：值照抄旧 EDITOR_*，S1 只搬位置。
 pub(crate) const CODE_TOP_PAD: f32 = 6.;
 pub(crate) const CODE_BOTTOM_PAD: f32 = 12.;
 // 行高 / 页内页头 / 状态栏，全部是 GRID(4) 的倍数。
-#[allow(dead_code)] // S0 只定义；调用点随 S2/S8 迁移
 pub(crate) const ROW_COMPACT: f32 = 6. * GRID;
-#[allow(dead_code)] // S0 只定义；调用点随 S2/S3 迁移
 pub(crate) const ROW: f32 = 8. * GRID;
-#[allow(dead_code)] // S0 只定义；调用点随 S3/S8 迁移
 pub(crate) const BAR: f32 = 10. * GRID;
-#[allow(dead_code)] // S0 只定义；调用点随 S3 迁移
 pub(crate) const PAGE_PAD: f32 = 4. * GRID;
-#[allow(dead_code)] // S0 只定义；调用点随 S3 迁移
 pub(crate) const SECTION_GAP: f32 = 3. * GRID;
-#[allow(dead_code)] // S0 只定义；调用点随 S8 迁移
 pub(crate) const STATUS_BAR: f32 = 7. * GRID;
 
 pub(crate) const BG: u32 = 0xF6F8FC;
@@ -38,7 +31,8 @@ pub(crate) const PANEL: u32 = 0xFFFFFF;
 /// The paper needs a visible edge against its surrounding reading surface.
 pub(crate) const PAPER_DESK: u32 = 0xE9EDF3;
 pub(crate) const CODE_RAIL: u32 = 0xF7F9FC;
-pub(crate) const SIDEBAR: u32 = 0xF5F7FA;
+pub(crate) const SIDEBAR: u32 = 0xF8F8FA;
+pub(crate) const NAV_SELECTED: u32 = 0xE9EAF0;
 pub(crate) const TEXT: u32 = 0x18243B;
 // Neutral wire endpoints and the unassigned wire use the same steel gray.
 pub(crate) const MUTED: u32 = 0x606775;
@@ -55,16 +49,12 @@ pub(crate) const OK: u32 = 0x0F766E;
 pub(crate) const BORDER_RGBA: u32 = 0x14213D1F;
 pub(crate) const OVERLAY_RGBA: u32 = 0xFCFDFEFA;
 // 八位 RRGGBBAA：warn 8% / 墨色 6% hover / 编辑器当前行 / diff 增删底。
-#[allow(dead_code)] // S0 只定义；调用点随 S1 迁移
 pub(crate) const WARN_SOFT: u32 = 0xB4530914;
 // 未保存徽标 hover（WARN 12%）。
 pub(crate) const WARN_HOVER: u32 = 0xB453091F;
-#[allow(dead_code)] // S0 只定义；调用点随 S1/S2 迁移
 pub(crate) const HOVER_RGBA: u32 = 0x14213D0F;
 pub(crate) const CURRENT_LINE: u32 = 0xF7FAFF;
-#[allow(dead_code)] // S0 只定义；调用点随 S4 迁移
 pub(crate) const DIFF_ADD_RGBA: u32 = 0x0F766E14;
-#[allow(dead_code)] // S0 只定义；调用点随 S4 迁移
 pub(crate) const DIFF_DEL_RGBA: u32 = 0xB4233114;
 
 fn sheet(background: gpui::Rgba, shadows: Vec<BoxShadow>) -> Div {

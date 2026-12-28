@@ -247,23 +247,13 @@ impl HeronApp {
             .filter(|_| self.snapshot_has_any_code_draft())
         {
             let message = if self.has_parked_source_drafts() {
-                "其他源码状态待核对，请点「文档」返回对照，再点「草稿」切回查看。".into()
+                "其他源码状态待核对，请打开「文档」中的「草稿」查看。".into()
             } else {
                 format!("{path} 还有草稿，请保存后再创建项目快照。")
             };
             self.snapshot_ui.error = Some(message.clone());
             self.status = Status {
                 tone: Tone::Warn,
-                message,
-            };
-            cx.notify();
-            return;
-        }
-        if let Some(Err(error)) = self.session.as_mut().map(|session| session.export_yaml()) {
-            let message = format!("保存快照前无法导出当前关联：{error}");
-            self.snapshot_ui.error = Some(message.clone());
-            self.status = Status {
-                tone: Tone::Error,
                 message,
             };
             cx.notify();
@@ -365,6 +355,7 @@ impl HeronApp {
                             .map(|row| row.path.clone())
                             .collect::<Vec<_>>();
                         let count = diff.changes.len();
+                        let records_changed = diff.records_changed;
                         this.snapshot_ui.diff = Some(diff);
                         this.snapshot_ui.selected = selected;
                         this.snapshot_ui.mode = Some(SnapshotMode::Restore);
@@ -377,7 +368,9 @@ impl HeronApp {
                         if this.center_view == CenterView::Snapshots {
                             this.status = Status {
                                 tone: Tone::Success,
-                                message: if count == 0 {
+                                message: if records_changed {
+                                    format!("标注或关联有变化，另有 {count} 项文件变化")
+                                } else if count == 0 {
                                     "磁盘上的项目文件与快照一致".to_string()
                                 } else {
                                     format!("已核对 {count} 项项目变化")
@@ -1414,7 +1407,7 @@ impl HeronApp {
             );
         }
         let rail = rail()
-            .child(rail_heading("本次快照"))
+            .child(rail_heading("本次会话"))
             .child(
                 div()
                     .h(px(tokens::ROW_COMPACT))
@@ -1425,7 +1418,7 @@ impl HeronApp {
                     .text_size(px(tokens::CAPTION))
                     .text_color(rgb(tokens::MUTED))
                     .truncate()
-                    .child("本次会话，最近 20 条 · UTC"),
+                    .child("最近 20 条 · UTC"),
             )
             .child(timeline);
         let header_actions =
@@ -1520,17 +1513,25 @@ impl HeronApp {
                 start_view(
                     "snapshot-empty",
                     super::design::icons::Icon::History.draw(32., tokens::MUTED),
-                    if ui.capturing { "正在保存快照…" } else { "还没有快照" },
-                    "保存本机快照后，可对比修改、恢复文件。保存时会将当前关联导出到 theory/links.yaml，论文和源码保持原样。",
+                    if ui.capturing {
+                        "正在保存快照…"
+                    } else {
+                        "还没有快照"
+                    },
+                    "快照会在本机保存项目文件、标注和关联。你可以比较源码改动，或从快照另建项目。",
                 )
-                    .child(div().debug_selector(|| "snapshot-empty-capture".into()).child(snapshot_button(
-                        capture_label,
-                        "snapshot-capture",
-                        true,
-                        !busy,
-                        Self::capture_project_snapshot,
-                        cx,
-                    ))),
+                .child(
+                    div()
+                        .debug_selector(|| "snapshot-empty-capture".into())
+                        .child(snapshot_button(
+                            capture_label,
+                            "snapshot-capture",
+                            true,
+                            !busy,
+                            Self::capture_project_snapshot,
+                            cx,
+                        )),
+                ),
             );
             let page = Workspace::new(body).selector("snapshot-panel");
             return if ui.history.is_empty() {
@@ -1550,7 +1551,7 @@ impl HeronApp {
                 }
             ),
             (None, Some(revision)) => revision.to_string(),
-            _ => "非 Git 项目或没有可用提交信息".to_string(),
+            _ => "未记录 Git 提交".to_string(),
         };
         body = body.child(
             div()
@@ -1592,6 +1593,20 @@ impl HeronApp {
                                 .child(format_snapshot_size(base.bytes)),
                         ),
                 )
+                .when_some(base.records.as_ref(), |panel, records| {
+                    panel.child(
+                        div()
+                            .text_size(px(tokens::BODY))
+                            .text_color(rgb(tokens::TEXT))
+                            .child(format!(
+                                "{} 个区域　{} 处关联　{} 条 PDF 标注　{} 张便签",
+                                records.regions,
+                                records.links,
+                                records.annotations,
+                                records.stickies
+                            )),
+                    )
+                })
                 .child(
                     div()
                         .text_size(px(tokens::CAPTION))
@@ -1627,8 +1642,8 @@ impl HeronApp {
                             .flex_none()
                             .flex()
                             .items_center()
-                            .border_b_1()
-                            .border_color(rgba(tokens::BORDER_RGBA))
+                            .gap(px(8.))
+                            .child(super::design::icons::Icon::Document.draw(16., tokens::MUTED))
                             .child(
                                 div()
                                     .min_w(px(0.))
@@ -1669,6 +1684,16 @@ impl HeronApp {
         let ui = &self.snapshot_ui;
         let busy = ui.busy();
         let changes = &diff.changes;
+        if diff.records_changed {
+            body = body.child(
+                div()
+                    .text_size(px(tokens::BODY))
+                    .text_color(rgb(tokens::TEXT))
+                    .child(
+                        "标注或关联已有变化。恢复源码会保留当前标注，另建项目可查看快照中的版本。",
+                    ),
+            );
+        }
         if changes.is_empty() {
             return body.child(
                 div()
@@ -2110,10 +2135,25 @@ impl HeronApp {
         let local_active = ui.fork_local;
         let mut form = div()
             .debug_selector(|| "snapshot-fork-panel".to_string())
-            .w_full().flex_none().flex().flex_col().gap_3()
-            .child(div().text_size(px(tokens::CAPTION)).text_color(rgb(tokens::MUTED))
-                .child("从快照还原论文、源码、关联、卡片和项目文档。隐藏文件、Git 历史、构建目录和 Agent 授权不会复制。"))
-            .child(div().flex().flex_col().gap_1().child("新项目目录名").child(self.render_snapshot_input(cx)))
+            .w_full()
+            .flex_none()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::MUTED))
+                    .child("项目文件会写入新目录，标注和关联保存在本机。副本与原项目各自独立。"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_1()
+                    .child("新项目目录名")
+                    .child(self.render_snapshot_input(cx)),
+            )
             .child(
                 div()
                     .id("snapshot-fork-local")
@@ -2133,8 +2173,16 @@ impl HeronApp {
                             .h(px(15.))
                             .rounded_sm()
                             .border_1()
-                            .border_color(rgb(if local_active { tokens::ACCENT } else { tokens::DISABLED }))
-                            .bg(rgb(if local_active { tokens::ACCENT } else { tokens::PANEL }))
+                            .border_color(rgb(if local_active {
+                                tokens::ACCENT
+                            } else {
+                                tokens::DISABLED
+                            }))
+                            .bg(rgb(if local_active {
+                                tokens::ACCENT
+                            } else {
+                                tokens::PANEL
+                            }))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -2150,16 +2198,43 @@ impl HeronApp {
                             .child("放在本机研究副本目录"),
                     ),
             )
-            .child(div().flex().flex_wrap().justify_end().gap_2()
-                .child(snapshot_button("取消", "snapshot-fork-cancel", false, !busy, |app, window, cx| {
-                    if app.snapshot_ui.busy() { return; }
-                    app.snapshot_ui.clear_input_focus();
-                    app.snapshot_ui.mode = None;
-                    window.focus(&app.root_focus,cx);
-                    cx.notify();
-                },cx))
-                .child(snapshot_button(if ui.forking {"创建中…"} else if local_active {"创建研究副本"} else {"选择位置并创建副本"},
-                    "snapshot-fork-create",ui.fork_target.is_none(),!busy && !ui.fork_name.trim().is_empty(),Self::create_snapshot_fork,cx)));
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .justify_end()
+                    .gap_2()
+                    .child(snapshot_button(
+                        "取消",
+                        "snapshot-fork-cancel",
+                        false,
+                        !busy,
+                        |app, window, cx| {
+                            if app.snapshot_ui.busy() {
+                                return;
+                            }
+                            app.snapshot_ui.clear_input_focus();
+                            app.snapshot_ui.mode = None;
+                            window.focus(&app.root_focus, cx);
+                            cx.notify();
+                        },
+                        cx,
+                    ))
+                    .child(snapshot_button(
+                        if ui.forking {
+                            "创建中…"
+                        } else if local_active {
+                            "创建研究副本"
+                        } else {
+                            "选择位置并创建副本"
+                        },
+                        "snapshot-fork-create",
+                        ui.fork_target.is_none(),
+                        !busy && !ui.fork_name.trim().is_empty(),
+                        Self::create_snapshot_fork,
+                        cx,
+                    )),
+            );
         if let Some(target) = &ui.fork_target {
             form = form.child(
                 div()
@@ -2539,6 +2614,7 @@ fn clamp_boundary(text: &str, mut index: usize) -> usize {
 fn changing_snapshot_clears_restore_intent_and_keeps_session_history() {
     let snapshot = |id: &str| ProjectSnapshot {
         id: id.to_owned(),
+        records: None,
         files: Default::default(),
         bytes: 0,
         branch: None,

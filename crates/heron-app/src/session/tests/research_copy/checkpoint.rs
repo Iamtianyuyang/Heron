@@ -230,7 +230,7 @@ fn checkpoint_persists_changed_range_independently_of_reading_history_and_baseli
         Some(2)
     );
     assert_eq!(reopened.registry().file, source.registry().file);
-    assert_eq!(fs::read(reopened.root().join(LINKS_PATH)).unwrap(), yaml);
+    assert!(!reopened.root().join(LINKS_PATH).exists());
     assert_eq!(fs::read(source.root().join(LINKS_PATH)).unwrap(), yaml);
     let snapshots = SnapshotContext::from_session(&reopened).unwrap();
     let read = |id| {

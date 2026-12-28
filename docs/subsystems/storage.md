@@ -32,7 +32,13 @@ After acquiring the SQLite writer, [`upsert_checked_margin_position` and `remove
 
 Normal edits and subsequent opens use `heron.db`. The [session](../../crates/heron-app/src/session.rs) initializes a project once per data directory and canonical project path. An existing `theory/links.yaml` seeds the registry on that first open. A project can start with no YAML. Moving the project or switching data directories can initialize a different registry.
 
-The [file menu](../../crates/heron-gpui/src/app/shell.rs) asks before replacing local associations from YAML. Cancel is the default. A session or registry change invalidates the confirmation. The [store](../../crates/heron-store/src/workspace.rs) rejects a missing file on reimport before replacing rows or clearing history. Export writes a portable copy of associations. Saving a research snapshot also exports them. If a previously tracked file is removed or changed externally, resolve the export conflict first.
+The [file menu](../../crates/heron-gpui/src/app/shell.rs) asks before replacing local associations from YAML. Cancel is the default. A session or registry change invalidates the confirmation. The [store](../../crates/heron-store/src/workspace.rs) rejects a missing file on reimport before replacing rows or clearing history. Export writes a portable copy of associations. Manual export checks for external changes and preserves backups. The document tree and search skip the interchange file.
+
+### Local snapshot contents
+
+[Snapshot capture](../../crates/heron-store/src/workcopy/snapshot.rs) reads the registry, custom ports, bindings, margin geometry, PDF annotations and sticky notes in one read transaction on the project database. The snapshot database stores their serialized bytes by digest alongside the file blobs. The empty manifest key is reserved for this digest and cannot name a file. It participates in the snapshot ID and the second consistency scan. A missing, modified or malformed interchange file has no effect on capture. File counts and sizes describe the file tree only. The record blob has the same 64 MiB limit as an individual file.
+
+Source rollback preserves the current annotations and associations. Forking a snapshot initializes an independent project from its frozen records in the same local profile. No undo history, YAML tracking state or credentials are inherited. Old file-only snapshots retain their original IDs and restore their original files for first-open compatibility. The project schema remains at version 15.
 
 ## Independent sticky notes
 

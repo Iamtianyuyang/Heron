@@ -1,6 +1,6 @@
 use super::super::{publish_file, publish_files};
 use super::{
-    component, database_error, database_path, describe, err, identity, load, open, scan,
+    component, database_error, database_path, err, identity, load, open, project_tree, scan,
     sha256_hex, store_plan, valid_hash, Snapshot, LIMIT,
 };
 use rusqlite::{params, Connection};
@@ -31,7 +31,7 @@ pub fn create(
         return Err("本机副本目录无效。".into());
     }
     let mut plan = scan(source)?;
-    let tree = describe(&plan)?;
+    let (tree, records, _) = project_tree(source, data, &plan)?;
     if identity(&tree) != expected {
         return Err("预览后项目文件已变化，请重新核对。".into());
     }
@@ -50,7 +50,7 @@ pub fn create(
         }
         let mut database = open(destination, data, true)?;
         let transaction = database.transaction().map_err(database_error)?;
-        store_plan(&transaction, &plan, &tree, expected)?;
+        store_plan(&transaction, &plan, &tree, expected, &records)?;
         if load(&transaction, expected)? != tree {
             return Err("副本基线校验失败。".into());
         }
@@ -129,9 +129,17 @@ pub fn baseline(root: &Path, data: &Path) -> Result<Option<Snapshot>, String> {
     let Some((database, id, total)) = marker(root, data)? else {
         return Ok(None);
     };
-    let mut files = load(&database, &id)?;
-    files.retain(|_, hash| !hash.is_empty());
-    Ok(Some(Snapshot { id, files, total }))
+    let tree = load(&database, &id)?;
+    let records = tree
+        .get(super::RECORDS)
+        .map(|hash| super::read_records(&database, hash).map(|r| r.summary(hash.clone())))
+        .transpose()?;
+    Ok(Some(Snapshot {
+        id,
+        files: super::visible_files(tree),
+        total,
+        records,
+    }))
 }
 
 #[cfg(test)]

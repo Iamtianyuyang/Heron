@@ -130,7 +130,7 @@ fn confirms_a_copy_then_edits_and_compares_without_touching_originals(cx: &mut T
     let copy = app.read_with(&*view, |app, _| {
         app.session.as_ref().unwrap().root().to_path_buf()
     });
-    let yaml = fs::read(copy.join(LINKS_PATH)).unwrap();
+    assert!(!copy.join(LINKS_PATH).exists());
     view.simulate_input("# ");
     click(view, "desk-more");
     click(view, "desk-copy-diff");
@@ -159,7 +159,7 @@ fn confirms_a_copy_then_edits_and_compares_without_touching_originals(cx: &mut T
         assert_eq!(app.page_links().next().unwrap().1, &link);
         assert_eq!(app.research_project_title(), "Heron · 研究副本");
     });
-    assert_eq!(fs::read(copy.join(LINKS_PATH)).unwrap(), yaml);
+    assert!(!copy.join(LINKS_PATH).exists());
     let path = copy.join("src/train.py");
     let current = fs::read_to_string(&path).unwrap();
     fs::write(&path, format!("# inserted\n{current}")).unwrap();

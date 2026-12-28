@@ -4,15 +4,26 @@
 pub mod research_copy;
 pub mod transfer;
 
-use super::{component, err, publish, Plan, FILE_LIMIT, LIMIT};
+use super::{component, err, publish, publish_file, publish_files, Plan, FILE_LIMIT, LIMIT};
 use crate::sha256_hex;
+use crate::workspace::research_copy::ProjectRecords;
 use heron_domain::paths::{decode_relative_path, relative_path};
 use rusqlite::{params, Connection, OpenFlags};
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecordSummary {
+    pub digest: String,
+    pub links: usize,
+    pub regions: usize,
+    pub annotations: usize,
+    pub stickies: usize,
+}
+
 pub struct Snapshot {
+    pub records: Option<RecordSummary>,
     pub id: String,
     pub files: BTreeMap<String, String>,
     pub total: u64,
@@ -71,6 +82,31 @@ fn open(root: &Path, data: &Path, write: bool) -> Result<Connection, String> {
 
 type Tree = BTreeMap<String, String>;
 
+// The empty key cannot be a project path. It binds a content-addressed
+// workspace record to the manifest without adding a file or changing old IDs.
+const RECORDS: &str = "";
+
+fn project_tree(
+    root: &Path,
+    data: &Path,
+    plan: &Plan,
+) -> Result<(Tree, Vec<u8>, RecordSummary), String> {
+    let mut tree = describe(plan)?;
+    let snapshot = ProjectRecords::snapshot(root, data).map_err(|error| error.to_string())?;
+    let records = serde_json::to_vec(&snapshot).map_err(|error| error.to_string())?;
+    if records.len() as u64 > FILE_LIMIT {
+        return Err("标注与关联超过单份快照记录的大小上限。".into());
+    }
+    let summary = snapshot.summary(sha256_hex(&records));
+    tree.insert(RECORDS.into(), summary.digest.clone());
+    Ok((tree, records, summary))
+}
+
+fn visible_files(mut tree: Tree) -> Tree {
+    tree.retain(|name, hash| !name.is_empty() && !hash.is_empty());
+    tree
+}
+
 fn describe(plan: &Plan) -> Result<Tree, String> {
     let mut tree = Tree::new();
     for dir in &plan.dirs {
@@ -99,7 +135,7 @@ fn identity(tree: &Tree) -> String {
 }
 fn scan(root: &Path) -> Result<Plan, String> {
     let mut plan = Plan::default();
-    plan.scan(root, Path::new(""))?;
+    plan.scan(root, Path::new(""), true)?;
     Ok(plan)
 }
 fn valid_hash(id: &str) -> bool {
@@ -123,7 +159,7 @@ fn load(db: &Connection, id: &str) -> Result<Tree, String> {
         return Err("无效的快照编号。".into());
     }
     let mut q = db
-        .prepare("SELECT path,digest FROM entries WHERE snapshot=?1 LIMIT 10001")
+        .prepare("SELECT path,digest FROM entries WHERE snapshot=?1 LIMIT 10002")
         .map_err(database_error)?;
     let mut tree = Tree::new();
     let rows = q
@@ -133,15 +169,22 @@ fn load(db: &Connection, id: &str) -> Result<Tree, String> {
         .map_err(database_error)?;
     for row in rows {
         let (path, digest) = row.map_err(database_error)?;
-        checked_path(&path)?;
-        if tree.len() >= 10000
+        if path != RECORDS {
+            checked_path(&path)?;
+        } else if digest.is_empty() {
+            return Err("快照关联记录无效。".into());
+        }
+        if tree.len() >= 10001
             || (!digest.is_empty() && !valid_hash(&digest))
             || tree.insert(path, digest).is_some()
         {
             return Err("快照清单格式无效。".into());
         }
     }
-    if identity(&tree) != id || !tree.get("project.yaml").is_some_and(|v| !v.is_empty()) {
+    if tree.len() - usize::from(tree.contains_key(RECORDS)) > 10000
+        || identity(&tree) != id
+        || !tree.get("project.yaml").is_some_and(|v| !v.is_empty())
+    {
         return Err("快照缺失或清单已变化，未还原。".into());
     }
     Ok(tree)
@@ -160,15 +203,26 @@ fn body(db: &Connection, digest: &str, limit: u64) -> Result<Vec<u8>, String> {
     Ok(data)
 }
 
-/// Obtain a read-only inventory before offering a rollback.
+/// File-only inventory for portable research archives.
 pub fn inventory(root: &Path) -> Result<Snapshot, String> {
     let plan = scan(&root.canonicalize().map_err(err)?)?;
-    let mut files = describe(&plan)?;
-    let id = identity(&files);
-    files.retain(|_, hash| !hash.is_empty());
+    let tree = describe(&plan)?;
     Ok(Snapshot {
-        id,
-        files,
+        records: None,
+        id: identity(&tree),
+        files: visible_files(tree),
+        total: plan.total,
+    })
+}
+
+pub fn project_inventory(root: &Path, data: &Path) -> Result<Snapshot, String> {
+    let root = root.canonicalize().map_err(err)?;
+    let plan = scan(&root)?;
+    let (tree, _, summary) = project_tree(&root, data, &plan)?;
+    Ok(Snapshot {
+        records: Some(summary),
+        id: identity(&tree),
+        files: visible_files(tree),
         total: plan.total,
     })
 }
@@ -186,32 +240,43 @@ fn capture_with(
     let mut db = open(&root, data, true)?;
     let plan = scan(&root)?;
     let total = plan.total;
-    let mut tree = describe(&plan)?;
+    let (tree, records, summary) = project_tree(&root, data, &plan)?;
     let id = identity(&tree);
     let tx = db.transaction().map_err(database_error)?;
-    store_plan(&tx, &plan, &tree, &id)?;
+    store_plan(&tx, &plan, &tree, &id, &records)?;
+    drop(records);
     drop(plan);
     // A second scan catches same-size edits, new files and removals during
     // capture. Never advertise a mixed tree as a successful checkpoint.
-    if describe(&scan(&root)?)? != tree || load(&tx, &id)? != tree {
-        return Err("保存快照时文件已变化，请重新核对。".into());
+    if project_tree(&root, data, &scan(&root)?)?.0 != tree || load(&tx, &id)? != tree {
+        return Err("保存快照时文件或标注已变化，请重新核对。".into());
     }
     before_commit(&tx, &id, &tree)?;
     tx.commit().map_err(database_error)?;
-    tree.retain(|_, v| !v.is_empty());
     Ok(Snapshot {
+        records: Some(summary),
         id,
-        files: tree,
+        files: visible_files(tree),
         total,
     })
 }
 
-fn store_plan(tx: &Connection, plan: &Plan, tree: &Tree, id: &str) -> Result<(), String> {
+fn store_plan(
+    tx: &Connection,
+    plan: &Plan,
+    tree: &Tree,
+    id: &str,
+    records: &[u8],
+) -> Result<(), String> {
     let mut write = tx
         .prepare("INSERT OR IGNORE INTO contents(digest,body) VALUES (?1,?2)")
         .map_err(database_error)?;
-    for (path, bytes) in &plan.files {
-        let digest = &tree[&relative_path(Path::new(""), path)];
+    for (digest, bytes) in plan
+        .files
+        .iter()
+        .map(|(path, bytes)| (&tree[&relative_path(Path::new(""), path)], bytes.as_slice()))
+        .chain(std::iter::once((&tree[RECORDS], records)))
+    {
         let added = write
             .execute(params![digest, bytes])
             .map_err(database_error)?;
@@ -235,6 +300,7 @@ pub fn read_text(root: &Path, data: &Path, id: &str, path: &str) -> Result<Strin
     let tree = load(&db, id)?;
     let hash = tree
         .get(path)
+        .filter(|_| path != RECORDS)
         .filter(|d| !d.is_empty())
         .ok_or("快照中没有这个文件。")?;
     let bytes = body(&db, hash, 2 * 1024 * 1024)?;
@@ -263,9 +329,15 @@ pub fn read_file_bytes(
     let tree = load(&db, id)?;
     let hash = tree
         .get(path)
+        .filter(|_| path != RECORDS)
         .filter(|digest| !digest.is_empty())
         .ok_or("快照中没有这个文件。")?;
     body(&db, hash, max_bytes)
+}
+
+fn read_records(db: &Connection, digest: &str) -> Result<ProjectRecords, String> {
+    let bytes = body(db, digest, FILE_LIMIT)?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("快照标注损坏：{e}"))
 }
 
 pub fn fork(
@@ -285,7 +357,11 @@ pub fn fork(
         return Err("请选择项目和快照库以外的目录。".into());
     }
     let db = open(root, data, false)?;
-    let tree = load(&db, id)?;
+    let mut tree = load(&db, id)?;
+    let records = tree
+        .remove(RECORDS)
+        .map(|digest| read_records(&db, &digest))
+        .transpose()?;
     let mut plan = Plan::default();
     for (path, hash) in tree {
         let path = checked_path(&path)?;
@@ -299,13 +375,36 @@ pub fn fork(
     }
     plan.files
         .sort_by_key(|(p, _)| p == Path::new("project.yaml"));
-    publish(parent.join(name), plan)
+    let destination = parent.join(name);
+    let Some(records) = records else {
+        // Legacy manifests contain only files, including the original YAML seed.
+        return publish(destination, plan);
+    };
+    let (manifest, files) = plan.files.split_last().ok_or("缺少项目清单。")?;
+    publish_files(&destination, &plan.dirs, files)?;
+    records
+        .restore(data, &destination, || {
+            publish_file(&destination, &manifest.0, &manifest.1)
+        })
+        .map_err(|error| {
+            format!(
+                "副本未完成，已保留 {} 供核对：{error}",
+                destination.display()
+            )
+        })?;
+    Ok(destination)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use tempfile::tempdir;
+    pub(super) fn register(root: &Path, data: &Path) {
+        let db = crate::Database::open(data.join("heron.db")).unwrap();
+        let state = db.ensure_project(root).unwrap();
+        db.import_links_yaml(&state.project_key, None).unwrap();
+    }
+
     fn sample() -> (tempfile::TempDir, PathBuf, PathBuf) {
         let temp = tempdir().unwrap();
         let root = temp.path().join("source");
@@ -336,6 +435,41 @@ mod tests {
         }
         fs::write(root.join("papers/paper.pdf"), b"\x00%PDF-").unwrap();
         (temp, root, data)
+    }
+
+    #[test]
+    fn legacy_file_only_snapshot_still_restores_its_interchange_file() {
+        let (temp, root, data) = sample();
+        let db = open(&root, &data, true).unwrap();
+        let mut tree = Tree::new();
+        for path in ["project.yaml", "theory", heron_domain::LINKS_PATH] {
+            let hash = if path == "theory" {
+                String::new()
+            } else {
+                let bytes = fs::read(root.join(path)).unwrap();
+                let digest = sha256_hex(&bytes);
+                db.execute(
+                    "INSERT INTO contents VALUES (?1,?2)",
+                    params![digest, bytes],
+                )
+                .unwrap();
+                digest
+            };
+            tree.insert(path.into(), hash);
+        }
+        let id = identity(&tree);
+        for (path, hash) in tree {
+            db.execute(
+                "INSERT INTO entries VALUES (?1,?2,?3)",
+                params![id, path, hash],
+            )
+            .unwrap();
+        }
+        let copy = fork(&root, &data, &id, temp.path(), "legacy").unwrap();
+        assert_eq!(
+            fs::read(copy.join(heron_domain::LINKS_PATH)).unwrap(),
+            fs::read(root.join(heron_domain::LINKS_PATH)).unwrap()
+        );
     }
 
     #[test]
@@ -399,9 +533,12 @@ mod tests {
     #[test]
     fn frozen_copy_restores_whole_tree_and_reuses_unchanged_content() {
         let (temp, root, data) = sample();
+        fs::remove_file(root.join(heron_domain::LINKS_PATH)).unwrap();
+        register(&root, &data);
+        fs::write(root.join(heron_domain::LINKS_PATH), "invalid: [").unwrap();
         let first = capture(&root, &data).unwrap();
-        assert_eq!(first.files.len(), 6);
-        assert_eq!(first.id, inventory(&root).unwrap().id);
+        assert_eq!(first.files.len(), 5);
+        assert_eq!(first.id, project_inventory(&root, &data).unwrap().id);
         assert!(first.files.contains_key("code/sub/100%25.py"));
         assert_eq!(first.id, capture(&root, &data).unwrap().id);
         fs::write(root.join("code/a.py"), "changed").unwrap();
@@ -422,12 +559,8 @@ mod tests {
         for name in ["code/added.py", ".git", "node_modules", ".env"] {
             assert!(!dest.join(name).exists());
         }
-        for name in [
-            "code/a.py",
-            "code/sub/100%.py",
-            "theory/links.yaml",
-            "theory/note.md",
-        ] {
+        assert!(!dest.join(heron_domain::LINKS_PATH).exists());
+        for name in ["code/a.py", "code/sub/100%.py", "theory/note.md"] {
             assert_eq!(fs::read_to_string(dest.join(name)).unwrap(), name);
         }
         assert_eq!(
@@ -449,6 +582,9 @@ mod tests {
     #[test]
     fn refuses_unsafe_or_unverified_recovery_before_creating_a_folder() {
         let (temp, root, data) = sample();
+        fs::remove_file(root.join(heron_domain::LINKS_PATH)).unwrap();
+        register(&root, &data);
+        fs::write(root.join(heron_domain::LINKS_PATH), "invalid: [").unwrap();
         let first = capture(&root, &data).unwrap();
         assert!(fork(&root, &data, &first.id, &root, "nested").is_err());
         assert!(fork(&root, &data, &first.id, temp.path(), "..").is_err());

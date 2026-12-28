@@ -83,6 +83,13 @@ impl Database {
         let connection = self.connect().map_err(WorkspaceError::Database)?;
         let snapshot = connection.unchecked_transaction()?;
         check_revision(&require_project(&snapshot, key)?, revision)?;
+        Self::read_stickies(&snapshot, key)
+    }
+
+    pub(in crate::workspace) fn read_stickies(
+        snapshot: &Connection,
+        key: &str,
+    ) -> Result<Vec<StickyNote>, WorkspaceError> {
         let mut statement = snapshot.prepare(
             "SELECT id, body, anchor_json FROM workspace_stickies
              WHERE project_key = ?1 ORDER BY id",
