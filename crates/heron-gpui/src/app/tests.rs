@@ -567,6 +567,77 @@ fn disconnect_delete_undo_and_redo_keep_registry_consistent(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn yaml_import_requires_a_separate_choice_and_keeps_local_changes_on_cancel(
+    cx: &mut TestAppContext,
+) {
+    let fixture = setup_project();
+    let (app, view) = open_project_window(cx, &fixture);
+    let before = app.read_with(&*view, |app, _| {
+        let s = app.session.as_ref().unwrap();
+        (s.state().registry_revision, s.registry().file.clone())
+    });
+    let mut incoming = legacy_contract_file();
+    incoming.regions[0].label = "来自文件的标注".into();
+    fs::write(
+        fixture.project.join(LINKS_PATH),
+        links_yaml(&incoming).unwrap(),
+    )
+    .unwrap();
+
+    for key in ["escape", "enter"] {
+        click(view, "btn-import");
+        app.read_with(&*view, |app, _| {
+            let s = app.session.as_ref().unwrap();
+            assert_eq!(
+                s.state().registry_revision,
+                before.0,
+                "opening the import preview replaced local data"
+            );
+            assert_eq!(s.registry().file, before.1);
+        });
+        assert!(view.debug_bounds("btn-confirm-import").is_some());
+        view.simulate_keystrokes(key);
+        view.run_until_parked();
+        app.read_with(&*view, |app, _| {
+            assert!(!app.shell_menu_open());
+            assert_eq!(app.session.as_ref().unwrap().registry().file, before.1);
+        });
+    }
+
+    click(view, "btn-import");
+    click(view, "btn-confirm-import");
+    app.read_with(&*view, |app, _| {
+        let s = app.session.as_ref().unwrap();
+        assert_eq!(s.state().registry_revision, before.0 + 1);
+        assert_eq!(s.registry().file.regions[0].label, "来自文件的标注");
+    });
+}
+
+#[gpui::test]
+fn yaml_import_confirmation_expires_when_the_registry_changes(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let (app, view) = open_project_window(cx, &fixture);
+    click(view, "btn-import");
+    let local = app.update_in(view, |app, _, _| {
+        let session = app.session.as_mut().unwrap();
+        let mut region = session.registry().file.regions[0].clone();
+        region.label = "刚刚保存的本地修改".into();
+        session.upsert_region(region).unwrap();
+        (
+            session.state().registry_revision,
+            session.registry().file.clone(),
+        )
+    });
+    click(view, "btn-confirm-import");
+    app.read_with(&*view, |app, _| {
+        let session = app.session.as_ref().unwrap();
+        assert!(app.status.message.contains("已取消导入"));
+        assert_eq!(session.state().registry_revision, local.0);
+        assert_eq!(session.registry().file, local.1);
+    });
+}
+
+#[gpui::test]
 fn external_yaml_conflict_is_visible_then_import_allows_export(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let app = cx.new(|cx| HeronApp::new(Some(fixture.project.clone()), fixture.data.clone(), cx));
@@ -5156,6 +5227,24 @@ fn canvas_note_edit_cancel_undo_save_limits_and_restart(cx: &mut TestAppContext)
         "empty canvas note editor placeholder did not shape"
     );
     cx.simulate_input("真实鼠标打开");
+    for action in [
+        "canvas-return",
+        "btn-view-document",
+        "btn-canvas-mode",
+        "btn-view-settings",
+    ] {
+        click(cx, action);
+        app.read_with(&*cx, |app, _| {
+            assert!(app.canvas.active);
+            assert_eq!(app.center_view, CenterView::Document);
+            assert!(
+                app.status.message.contains("未保存"),
+                "{action}: {}",
+                app.status.message
+            );
+            assert_eq!(app.canvas.note_edit.as_ref().unwrap().text, "真实鼠标打开");
+        });
+    }
     app.read_with(&*cx, |app, _| {
         assert_eq!(
             app.canvas.note_edit.as_ref().map(|edit| edit.text.as_str()),
@@ -5452,7 +5541,7 @@ fn canvas_wire_points(
     })
 }
 
-fn canvas_region_point(
+pub(super) fn canvas_region_point(
     app: &Entity<HeronApp>,
     cx: &VisualTestContext,
     region_id: &str,

@@ -112,6 +112,12 @@ The [standalone text preview](../../crates/heron-gpui/src/app/editor/preview.rs)
 
 Automatic selection compares only the cached `excerpt.path` with `document.path` using [`same_source`](../../crates/heron-gpui/src/app/reading_pair/drafts/mod.rs). The excerpt comes from the selected link or, when only a region is selected, its first link. A match expands the context. Other links to the same file have no effect. Rendering uses collection lengths and the two paths without searching the registry. An active inspector edit keeps the context open. Regions appear in the **文件** tab, and an open Agent dock hides the inspector below 1280 px. See [workspace regressions](../../crates/heron-gpui/src/app/editor/tests/workspace.rs).
 
+### Returning from the canvas
+
+[Canvas return](../../crates/heron-gpui/src/app/reading_pair/canvas_return.rs) parks the pair together with its source editor and navigator mode for a canvas visit. The paper stays active. The document header, sidebar, first page button and Escape share the return path. The header remains reachable when the file tree shows symbols. Returning through another page also resumes the pair. A visit from a single document returns to that document.
+
+Keeping the same selection restores the source caret, scroll position and split. An explicit new link or a newly selected region with one unmuted link uses the normal association resolver. Multiple candidates require an explicit choice. Opening a different document or project invalidates the parked pair. See the [canvas navigation tests](../../crates/heron-gpui/src/app/reading_pair/navigator/tests/canvas.rs).
+
 ### Paired comparisons and annotations
 
 The [paired inspector](../../crates/heron-gpui/src/app/reading_pair/navigator/inspector/view/sections.rs) puts the selected page and association count above one comparison. The paper title and source target act as the two navigation controls. A named region, extracted caption, quote or actual filename identifies the paper. The source shows the symbol when known and the filename and compact line range. Hover and accessibility labels expose the full paths. Tab reaches enabled controls and Enter or Space activates them. A selected source block takes precedence over an earlier link. An unresolved location retains its review or retry action. The [inspector](../../crates/heron-gpui/src/app/reading_pair/navigator/inspector/actions.rs) checks that the event still matches the visible pair before retrying. It checks selection, session, revisions and editing guards before changing a connection.

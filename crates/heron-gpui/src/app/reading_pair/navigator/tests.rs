@@ -4,6 +4,7 @@ use crate::app::reading_pair::{drag_box, page_loaded};
 use crate::app::tests::{click, pump_visual_until, setup_pdf_project, setup_project};
 use gpui::TestAppContext;
 
+mod canvas;
 mod reopen;
 
 #[gpui::test]

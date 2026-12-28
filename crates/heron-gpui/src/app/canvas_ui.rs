@@ -1619,6 +1619,21 @@ impl HeronApp {
         })
     }
 
+    pub(super) fn toggle_canvas_from_control(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.guard_navigation_composition(window, cx) {
+            return;
+        }
+        let active = self.canvas.active;
+        self.toggle_canvas_mode_action(cx);
+        if self.canvas.active != active {
+            window.focus(&self.root_focus, cx);
+        }
+    }
+
     pub(super) fn toggle_canvas_mode_action(&mut self, cx: &mut Context<Self>) {
         if self.guard_component_composition(cx) {
             return;
@@ -1627,10 +1642,12 @@ impl HeronApp {
             return;
         }
         if self.canvas.active {
-            if self.guard_dirty_canvas_note("切回文档视图") {
+            if self.guard_dirty_canvas_note("返回文档") || self.guard_dirty_inspector("返回文档")
+            {
                 cx.notify();
                 return;
             }
+            self.discard_inspector_edit();
             self.canvas.active = false;
             self.canvas.drag = None;
             self.canvas.hover = None;
@@ -1639,13 +1656,21 @@ impl HeronApp {
             self.discard_canvas_note_edit();
             self.status = Status {
                 tone: Tone::Info,
-                message: "已切回文档视图".to_string(),
+                message: if self.canvas.return_pair.is_some() {
+                    "已返回论文与代码对照".into()
+                } else {
+                    "已返回文档".into()
+                },
             };
+            self.resume_canvas_pair(cx);
             cx.notify();
             return;
         }
-        if self.center_view != super::CenterView::Document {
-            self.center_view = super::CenterView::Document;
+        if self.center_view != super::CenterView::Document
+            || self.guard_paper_queue(cx)
+            || self.panel_gesture_active()
+        {
+            return;
         }
         if self.guard_dirty_inspector("进入对照画布") {
             cx.notify();
@@ -1668,7 +1693,9 @@ impl HeronApp {
             return;
         }
         self.end_editor_typing_group();
-        self.restore_paper_editor(cx);
+        if !self.suspend_canvas_pair(cx) {
+            return;
+        }
         self.editing = false;
         self.discard_inspector_edit();
         self.canvas.active = true;
@@ -1681,9 +1708,52 @@ impl HeronApp {
         self.canvas.scene.borrow_mut().take();
         self.status = Status {
             tone: Tone::Info,
-            message: "对照画布：拖动卡片或连接代码块；Home 复位，Shift+F10 打开操作".to_string(),
+            message: "对照画布 · 拖动卡片或连接代码块".into(),
         };
         cx.notify();
+    }
+
+    pub(super) fn canvas_return_label(&self) -> &'static str {
+        if self.canvas.return_pair.is_some() {
+            "返回论文与代码"
+        } else {
+            "返回文档"
+        }
+    }
+
+    pub(super) fn canvas_return_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let label = self.canvas_return_label();
+        super::design::controls::press_button(
+            div()
+                .id("canvas-return")
+                .debug_selector(|| "canvas-return".into())
+                .role(gpui::Role::Button)
+                .aria_label(label)
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(px(tokens::GRID))
+                .h(px(tokens::ROW))
+                .px(px(2. * tokens::GRID))
+                .rounded(px(tokens::CONTROL_RADIUS))
+                .text_size(px(tokens::BODY))
+                .text_color(rgb(ACCENT))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .bg(rgb(ACCENT_SOFT))
+                .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
+                .cursor_pointer()
+                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                    window.prevent_default()
+                })
+                .child(super::design::icons::Icon::Back.draw(16., ACCENT))
+                .child(label),
+            cx.listener(|app, _, window, cx| {
+                if app.canvas.active {
+                    app.toggle_canvas_from_control(window, cx);
+                }
+            }),
+        )
+        .into_any_element()
     }
 
     pub(super) fn render_canvas(&self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {

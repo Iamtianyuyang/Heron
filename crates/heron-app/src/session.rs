@@ -715,6 +715,40 @@ mod tests {
         (temp, project, data)
     }
 
+    #[test]
+    fn missing_links_yaml_is_optional_on_open_but_cannot_replace_sqlite() {
+        let temp = tempdir().unwrap();
+        let project = temp.path().join("project");
+        let data = temp.path().join("data");
+        fs::create_dir_all(&project).unwrap();
+        let mut session = open_project(&project, &data).unwrap();
+        let state = session.upsert_region(region("reg_local", None)).unwrap();
+        let expected = session.registry().file.clone();
+        session.close().unwrap();
+        drop(session);
+        assert!(!project.join(LINKS_PATH).exists());
+
+        let mut reopened = open_project(&project, &data).unwrap();
+        assert_eq!(reopened.registry().file, expected);
+        let result = reopened.import_yaml();
+        assert_eq!(
+            reopened.registry().file,
+            expected,
+            "a missing file erased the SQLite registry"
+        );
+        assert!(result.is_err_and(|error| error.to_string().contains(LINKS_PATH)));
+        assert_eq!(reopened.state().registry_revision, state.registry_revision);
+        assert!(!project.join(LINKS_PATH).exists());
+        reopened.undo().unwrap();
+        assert!(reopened.registry().file.regions.is_empty());
+        reopened.redo().unwrap();
+        assert_eq!(reopened.registry().file, expected);
+        reopened.export_yaml().unwrap();
+        assert!(project.join(LINKS_PATH).is_file());
+        reopened.import_yaml().unwrap();
+        assert_eq!(reopened.registry().file, expected);
+    }
+
     fn margin_position(
         document_path: &str,
         note_key: &str,

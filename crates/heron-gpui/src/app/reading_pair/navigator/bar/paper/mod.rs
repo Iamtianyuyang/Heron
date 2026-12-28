@@ -44,8 +44,8 @@ impl HeronApp {
             )
             .when(linked, |row| {
                 row.child(
-                    button("并排", "desk-edit-source", Self::edit_linked_source, cx)
-                        .aria_label("并排编辑源码"),
+                    button("对照", "desk-edit-source", Self::edit_linked_source, cx)
+                        .aria_label("并排对照论文与代码"),
                 )
             })
             .when(self.has_pdf_context(), |row| {

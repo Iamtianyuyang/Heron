@@ -8,17 +8,18 @@ use gpui::{FontId, StyleRefinement, TextStyle, WeakEntity};
 #[cfg(debug_assertions)]
 mod probe;
 
+#[cfg_attr(not(debug_assertions), derive(Default))]
 pub(in crate::app) struct Cache {
     current: RefCell<Option<(Key, Entity<Layer>)>>,
     #[cfg(debug_assertions)]
     probe: Option<Rc<probe::Counts>>,
 }
 
+#[cfg(debug_assertions)]
 impl Default for Cache {
     fn default() -> Self {
         Self {
             current: RefCell::default(),
-            #[cfg(debug_assertions)]
             probe: probe::Counts::start(),
         }
     }

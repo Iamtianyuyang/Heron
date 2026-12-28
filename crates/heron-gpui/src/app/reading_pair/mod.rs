@@ -1,7 +1,9 @@
 use super::*;
 
 mod anchors;
+mod canvas_return;
 pub(in crate::app) use anchors::{sort_band, PaperDraftSnapshot};
+pub(super) use canvas_return::CanvasPair;
 pub(in crate::app) mod annotate;
 mod drafts;
 mod excerpt;

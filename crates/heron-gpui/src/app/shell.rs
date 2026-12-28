@@ -22,6 +22,7 @@ pub(super) struct ShellMenu {
     previous: FocusHandle,
     focus: FocusHandle,
     selection: Option<usize>,
+    import_target: Option<(u64, u64)>,
 }
 
 #[derive(Clone, Copy)]
@@ -29,6 +30,8 @@ enum FileAction {
     Project,
     QuickOpen,
     Import,
+    CancelImport,
+    ConfirmImport,
     Export,
     Reload,
 }
@@ -45,8 +48,10 @@ impl FileAction {
         match self {
             Self::Project => ("打开项目…", "btn-open-project", ""),
             Self::QuickOpen => ("快速打开文件…", "btn-quick-open", "Ctrl+P"),
-            Self::Import => ("导入 YAML…", "btn-import", ""),
-            Self::Export => ("导出 YAML…", "btn-export", ""),
+            Self::Import => ("从 YAML 导入关联…", "btn-import", ""),
+            Self::Export => ("导出关联到 YAML", "btn-export", ""),
+            Self::CancelImport => ("取消", "btn-cancel-import", "Esc"),
+            Self::ConfirmImport => ("确认替换", "btn-confirm-import", ""),
             Self::Reload => ("刷新", "btn-reload", ""),
         }
     }
@@ -136,6 +141,7 @@ impl HeronApp {
                 self.center_view,
                 self.session.is_some(),
                 compact,
+                self.reading_pair.is_some() || self.canvas.return_pair.is_some(),
                 cx,
             ))
             .when_some(
@@ -305,6 +311,7 @@ impl HeronApp {
                 .unwrap_or_else(|| self.root_focus.clone()),
             focus: cx.focus_handle(),
             selection: None,
+            import_target: None,
         };
         window.focus(&menu.focus, cx);
         self.shell_menu = Some(menu);
@@ -318,12 +325,38 @@ impl HeronApp {
         }
     }
 
+    fn yaml_import_target(&self) -> Option<(u64, u64)> {
+        let session = self.session.as_ref()?;
+        Some((session.generation(), session.state().registry_revision))
+    }
+
     fn run_file_action(&mut self, action: FileAction, window: &mut Window, cx: &mut Context<Self>) {
+        let pending = self.shell_menu.as_ref().and_then(|menu| menu.import_target);
+        if matches!(action, FileAction::Import) && !self.guard_yaml_import(cx) {
+            let target = self.yaml_import_target();
+            if let (Some(menu), Some(target)) = (self.shell_menu.as_mut(), target) {
+                menu.import_target = Some(target);
+                menu.selection = Some(0);
+                cx.notify();
+                return;
+            }
+        }
         self.close_shell_menu(window, cx);
         match action {
             FileAction::Project => self.open_project_action(cx),
             FileAction::QuickOpen => self.search_from_bar(SearchMode::QuickOpen, window, cx),
-            FileAction::Import => self.import_action(cx),
+            FileAction::Import | FileAction::CancelImport => {}
+            FileAction::ConfirmImport => {
+                if pending.is_some() && self.yaml_import_target() == pending {
+                    self.import_action(cx);
+                } else {
+                    self.status = Status {
+                        tone: Tone::Warn,
+                        message: "项目或关联已变化，已取消导入。请重新核对。".into(),
+                    };
+                    cx.notify();
+                }
+            }
             FileAction::Export => self.export_action(cx),
             FileAction::Reload => self.reload_action(cx),
         }
@@ -331,7 +364,13 @@ impl HeronApp {
 
     fn file_actions(&self) -> &'static [FileAction] {
         use FileAction::*;
-        if self.session.is_none() {
+        if self
+            .shell_menu
+            .as_ref()
+            .is_some_and(|menu| menu.import_target.is_some())
+        {
+            &[CancelImport, ConfirmImport]
+        } else if self.session.is_none() {
             &[Project]
         } else if self.center_view == CenterView::Document
             && (self.uses_desk_bar() || self.document.is_none())
@@ -398,6 +437,25 @@ impl HeronApp {
             .flex()
             .flex_col()
             .on_click(|_, _, cx| cx.stop_propagation());
+        if menu.import_target.is_some() {
+            panel = panel.w(px(tokens::INSPECTOR_WIDTH)).child(
+                div()
+                    .p(px(2. * tokens::GRID))
+                    .flex()
+                    .flex_col()
+                    .gap(px(tokens::GRID))
+                    .text_color(rgb(tokens::TEXT))
+                    .text_size(px(tokens::BODY))
+                    .child(
+                        div()
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .child("替换本机保存的关联？"),
+                    )
+                    .child(div().text_color(rgb(tokens::MUTED)).child(
+                        "导入 theory/links.yaml 将覆盖当前项目的区域、代码块和关联，并清空撤销与重做记录。",
+                    )),
+            );
+        }
         for (index, &item) in self.file_actions().iter().enumerate() {
             let (label, id, key) = item.label();
             let active = menu.selection == Some(index);
@@ -429,6 +487,10 @@ impl HeronApp {
                     .when(active, |r| {
                         r.bg(rgb(tokens::ACCENT_SOFT))
                             .text_color(rgb(tokens::ACCENT))
+                    })
+                    .when(matches!(item, FileAction::ConfirmImport), |r| {
+                        r.text_color(rgb(tokens::DANGER))
+                            .when(active, |r| r.bg(rgb(tokens::DANGER_SOFT)))
                     })
                     .cursor_pointer()
                     .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))

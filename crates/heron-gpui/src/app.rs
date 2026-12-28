@@ -1193,6 +1193,10 @@ impl HeronApp {
         self.pending_pdf_choice = None;
         self.prepare_desk_for_file(path);
         self.reading_pair = None;
+        self.canvas.active = false;
+        self.canvas.return_pair = None;
+        self.canvas.menu = None;
+        self.canvas.pending_rewire = None;
         self.center_view = CenterView::Document;
         self.algorithm_ui.clear_input_focus();
         self.discard_inspector_edit();
@@ -2017,6 +2021,7 @@ impl HeronApp {
         self.end_editor_typing_group();
         self.discard_inspector_edit();
         self.canvas.active = false;
+        self.canvas.return_pair = None;
         self.canvas.drag = None;
         let target_line = {
             let Some(editor) = self.editor.as_mut() else {
@@ -4689,15 +4694,14 @@ impl HeronApp {
         }
     }
 
+    fn guard_yaml_import(&mut self, cx: &mut Context<Self>) -> bool {
+        self.guard_paper_queue(cx)
+            || self.guard_dirty_canvas_note("导入关联")
+            || self.guard_dirty_inspector("导入关联")
+    }
+
     fn import_action(&mut self, cx: &mut Context<Self>) {
-        if self.guard_paper_queue(cx) {
-            return;
-        }
-        if self.guard_dirty_canvas_note("导入 YAML") {
-            cx.notify();
-            return;
-        }
-        if self.guard_dirty_inspector("导入 YAML") {
+        if self.guard_yaml_import(cx) {
             cx.notify();
             return;
         }
@@ -5029,13 +5033,21 @@ impl HeronApp {
     }
 
     fn canvas_sidebar_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (label, icon, hint) = if self.canvas.active {
+            (
+                "返回",
+                design::icons::Icon::Back,
+                self.canvas_return_label(),
+            )
+        } else {
+            ("画布", design::icons::Icon::Canvas, "打开对照画布")
+        };
         design::controls::press_button(
             div()
                 .id("btn-canvas-mode")
                 .debug_selector(|| "btn-canvas-mode".to_string())
                 .role(gpui::Role::Button)
-                .aria_label("切换画布")
-                .aria_selected(self.canvas.active)
+                .aria_label(hint)
                 .px(px(6.))
                 .gap(px(4.))
                 .h(px(design::tokens::ROW_COMPACT))
@@ -5047,16 +5059,13 @@ impl HeronApp {
                 .text_color(rgb(if self.canvas.active { ACCENT } else { MUTED }))
                 .cursor_pointer()
                 .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
-                .child(
-                    design::icons::Icon::Canvas
-                        .draw(15., if self.canvas.active { ACCENT } else { MUTED }),
-                )
+                .child(icon.draw(15., if self.canvas.active { ACCENT } else { MUTED }))
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                     window.prevent_default()
                 })
-                .child("画布"),
-            cx.listener(|this, _: &gpui::ClickEvent, _, cx| {
-                this.toggle_canvas_mode_action(cx);
+                .child(label),
+            cx.listener(|this, _: &gpui::ClickEvent, window, cx| {
+                this.toggle_canvas_from_control(window, cx);
             }),
         )
         .into_any_element()
@@ -5420,12 +5429,16 @@ impl HeronApp {
                 .debug_selector(|| "document-header".into())
                 .h(px(tokens::BAR))
                 .gap_2()
+                .when(self.canvas.active, |bar| {
+                    bar.child(self.canvas_return_button(cx))
+                })
                 .children(self.render_draft_switch(cx))
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.))
                         .id("document-path")
+                        .debug_selector(|| "document-path".into())
                         .truncate()
                         .text_ellipsis_start()
                         .tooltip({

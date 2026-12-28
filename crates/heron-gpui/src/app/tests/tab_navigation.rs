@@ -29,6 +29,45 @@ fn focused_element_id(view: &mut VisualTestContext) -> Option<String> {
         .map(|id| id.trim_matches('"').to_string())
 }
 
+#[gpui::test]
+fn canvas_return_is_a_keyboard_stop_and_activates_with_space_and_enter(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let (app, view) = open_project_window(cx, &fixture);
+    view.simulate_accessibility_activation();
+    view.run_until_parked();
+    for key in ["space", "enter"] {
+        click(view, "region-reg_noise");
+        click(view, "btn-canvas-mode");
+        for _ in 0..36 {
+            view.simulate_keystrokes("tab");
+            view.run_until_parked();
+            if focused_element_id(view).is_some_and(|id| id.contains("canvas-return")) {
+                break;
+            }
+        }
+        assert!(focused_element_id(view).is_some_and(|id| id.contains("canvas-return")));
+        let back = focused_handle(view).unwrap();
+        view.simulate_keystrokes("shift-tab");
+        view.run_until_parked();
+        assert_ne!(focused_handle(view).as_ref(), Some(&back));
+        view.simulate_keystrokes("tab");
+        view.run_until_parked();
+        assert!(
+            view.update(|window, _| back.is_focused(window) && window.last_input_was_keyboard())
+        );
+        press_control(view, key);
+        app.read_with(&*view, |app, _| {
+            assert!(
+                !app.canvas.active,
+                "{key} did not return: {}",
+                app.status.message
+            );
+            assert!(app.canvas.note_edit.is_none());
+        });
+        assert!(view.debug_bounds("canvas-return").is_none());
+    }
+}
+
 pub(in crate::app) fn press_control(view: &mut VisualTestContext, key: &str) {
     let keystroke = Keystroke {
         key: key.into(),

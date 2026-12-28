@@ -916,6 +916,7 @@ impl CanvasDrag {}
 
 pub(super) struct CanvasState {
     pub active: bool,
+    pub return_pair: Option<Box<super::reading_pair::CanvasPair>>,
     pub scroll_y: f32,
     pub drag: Option<CanvasDrag>,
     pub hover: Option<CanvasHit>,
@@ -943,6 +944,7 @@ impl Default for CanvasState {
     fn default() -> Self {
         Self {
             active: false,
+            return_pair: None,
             scroll_y: 0.0,
             drag: None,
             hover: None,
@@ -970,6 +972,8 @@ impl Default for CanvasState {
 
 impl CanvasState {
     pub fn reset_for_project(&mut self) {
+        self.active = false;
+        self.return_pair = None;
         self.scroll_y = 0.0;
         self.drag = None;
         self.hover = None;

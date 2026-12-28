@@ -2184,6 +2184,14 @@ impl HeronApp {
         if self.canvas.note_edit.is_some() {
             return self.on_canvas_note_key_down(event, window, cx);
         }
+        // Tab can move from the cards to a toolbar button. Its Enter must
+        // activate that control, even if a card remains selected.
+        if key != "escape"
+            && !self.root_focus.is_focused(window)
+            && !self.canvas_focus.is_focused(window)
+        {
+            return false;
+        }
         match key.as_str() {
             "escape" => {
                 if self.canvas.drag.take().is_some() {
@@ -2206,7 +2214,12 @@ impl HeronApp {
                     cx.notify();
                     return true;
                 }
-                if self.selected_region.is_some() || self.selected_link.is_some() {
+                if modifiers.control || modifiers.platform || modifiers.alt || modifiers.shift {
+                    return false;
+                }
+                if !self.canvas_kept_pair_selection()
+                    && (self.selected_region.is_some() || self.selected_link.is_some())
+                {
                     self.set_selected_source_code_link(None);
                     self.selected_region = None;
                     self.selected_link = None;
@@ -2215,7 +2228,8 @@ impl HeronApp {
                     cx.notify();
                     return true;
                 }
-                false
+                self.toggle_canvas_from_control(window, cx);
+                true
             }
             "home" => {
                 if let Some(target) = self.selected_canvas_target() {

@@ -1,7 +1,7 @@
 //! Real-paper regression. Build an isolated sample with scripts/e2e/ddpm-focus.py.
 use super::*;
 use crate::app::reading_pair::page_loaded;
-use crate::app::tests::pump_visual_until;
+use crate::app::tests::{canvas_region_point, click, pump_visual_until};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use std::fs;
 
@@ -203,12 +203,58 @@ fn ddpm_numbered_steps_and_outer_wires_survive_real_paper_reflow(cx: &mut TestAp
     });
     follow(&app, view, &initial, true);
     follow(&app, view, &step, true);
+    let original = app.read_with(&*view, |app, _| {
+        (
+            app.editor.as_ref().unwrap().selection(),
+            app.editor_scroll.offset(),
+            app.session.as_ref().unwrap().state().registry_revision,
+        )
+    });
+    if view.debug_bounds("btn-sidebar-relations").is_none() {
+        click(view, "desk-toggle-sidebar");
+    }
+    click(view, "btn-sidebar-relations");
+    click(view, "btn-canvas-mode");
+    click(view, "canvas-return");
+    app.read_with(&*view, |app, _| {
+        assert!(page_loaded(app, 3));
+        assert_eq!(app.selected_link.as_deref(), Some(step.as_str()));
+        assert_eq!(app.reading_pair.as_ref().unwrap().path, SOURCE);
+        assert_eq!(app.editor.as_ref().unwrap().selection(), original.0);
+        assert_eq!(app.editor_scroll.offset(), original.1);
+        assert_eq!(
+            app.session.as_ref().unwrap().state().registry_revision,
+            original.2
+        );
+        check_marks(app, 8);
+    });
     follow(&app, view, &step, false);
     follow(&app, view, &loss, true);
     follow(&app, view, &loss, false);
-    app.update_in(view, |app, _, cx| {
-        app.select_link(&train, cx);
-        app.focus_pdf_target(&train, None, cx);
+    let training_card = app.read_with(&*view, |app, _| {
+        app.session
+            .as_ref()
+            .unwrap()
+            .registry()
+            .file
+            .links
+            .iter()
+            .find(|link| link.id == train)
+            .and_then(|link| link.region_id.clone())
+            .unwrap()
+    });
+    click(view, "btn-canvas-mode");
+    let card = canvas_region_point(&app, view, &training_card);
+    view.simulate_click(card, Modifiers::none());
+    view.run_until_parked();
+    click(view, "canvas-return");
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.selected_link.as_deref(), Some(train.as_str()));
+        assert_eq!(app.editor_cursor_position().unwrap().line, 139);
+        assert_eq!(
+            app.session.as_ref().unwrap().state().registry_revision,
+            original.2
+        );
     });
     for (width, height) in [(960., 640.), (1440., 900.), (1920., 1080.), (2560., 1440.)] {
         view.simulate_resize(size(px(width), px(height)));

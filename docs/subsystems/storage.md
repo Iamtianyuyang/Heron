@@ -28,6 +28,12 @@ The [margin queue](../../crates/heron-gpui/src/app/reading_pair/margins/queue.rs
 
 After acquiring the SQLite writer, [`upsert_checked_margin_position` and `remove_checked_margin_position`](../../crates/heron-store/src/workspace.rs) check the revision and session. A placement journals the new timestamped row. A reset journals the previous row and removes only that key, leaving automatic layout to the desk. Each successful change is one undo step. The shared lock guard protects the receipt. The session applies the returned row or deletion before the next write starts. The session and [canvas](../../crates/heron-gpui/src/app/canvas_input.rs) locate changed keys by binary search in document and note order. Undo and redo use the journal's affected position keys. See [receipt, restart and session lifetime tests](../../crates/heron-app/src/session/tests/margin.rs).
 
+## Local associations and YAML
+
+Normal edits and subsequent opens use `heron.db`. The [session](../../crates/heron-app/src/session.rs) initializes a project once per data directory and canonical project path. An existing `theory/links.yaml` seeds the registry on that first open. A project can start with no YAML. Moving the project or switching data directories can initialize a different registry.
+
+The [file menu](../../crates/heron-gpui/src/app/shell.rs) asks before replacing local associations from YAML. Cancel is the default. A session or registry change invalidates the confirmation. The [store](../../crates/heron-store/src/workspace.rs) rejects a missing file on reimport before replacing rows or clearing history. Export writes a portable copy of associations. Saving a research snapshot also exports them. If a previously tracked file is removed or changed externally, resolve the export conflict first.
+
 ## Independent sticky notes
 
 On a writable open, the [workspace migration](../../crates/heron-store/src/workspace.rs) backs up an older database containing runs, artifacts or workspace projects with `VACUUM INTO` before starting `BEGIN IMMEDIATE`. For v9 and v10 the sibling backups use `heron.db.pre-v9-<milliseconds>.bak` and `heron.db.pre-v10-<milliseconds>.bak` respectively, with a numeric suffix on collision. Backup failure stops the upgrade. Schema creation and the change to `user_version = 11` commit together. The v9 upgrade starts with an empty `workspace_stickies` table and preserves existing margin positions, including page zero, and their journal entries. [Read-only opens](../../crates/heron-store/src/db.rs) skip migration.

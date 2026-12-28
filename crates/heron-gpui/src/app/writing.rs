@@ -110,7 +110,7 @@ pub(super) struct SavedDocumentEditor {
 }
 
 impl HeronApp {
-    fn take_page_editor(&mut self) -> Option<SavedDocumentEditor> {
+    pub(super) fn take_page_editor(&mut self) -> Option<SavedDocumentEditor> {
         self.end_editor_typing_group();
         Some(SavedDocumentEditor {
             editor: self.editor.take()?,
@@ -125,7 +125,7 @@ impl HeronApp {
         })
     }
 
-    fn restore_page_editor(&mut self, saved: SavedDocumentEditor) {
+    pub(super) fn restore_page_editor(&mut self, saved: SavedDocumentEditor) {
         self.editor = Some(saved.editor);
         self.editor_error = saved.error;
         self.component = saved.component;

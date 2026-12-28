@@ -238,6 +238,7 @@ pub(super) fn primary_nav(
     current: super::CenterView,
     has_project: bool,
     compact: bool,
+    has_pair: bool,
     cx: &mut gpui::Context<super::HeronApp>,
 ) -> AnyElement {
     use super::{design::icons::Icon, CenterView};
@@ -248,7 +249,18 @@ pub(super) fn primary_nav(
         .flex_none();
     for (label, id, view) in PRIMARY_NAV {
         let active = view == current;
+        let returning = view == CenterView::Document && !active && has_project;
+        let label = if returning {
+            if has_pair {
+                "返回对照"
+            } else {
+                "返回文档"
+            }
+        } else {
+            label
+        };
         let icon = match view {
+            CenterView::Document if returning => Icon::Back,
             CenterView::Document => Icon::Document,
             CenterView::Algorithms => Icon::Functions,
             CenterView::Snapshots => Icon::History,
@@ -284,9 +296,19 @@ pub(super) fn primary_nav(
                 div()
                     .flex()
                     .items_center()
-                    .gap(px(6.))
-                    .when(!compact, |b| b.child(icon.draw(17., ink)))
-                    .child(label),
+                    .gap(px(if returning { 4. } else { 6. }))
+                    .when(!compact || returning, |b| {
+                        b.child(icon.draw(if returning { 15. } else { 17. }, ink))
+                    })
+                    .child(if compact && returning {
+                        if has_pair {
+                            "对照"
+                        } else {
+                            "文档"
+                        }
+                    } else {
+                        label
+                    }),
             )
             .child(
                 div()

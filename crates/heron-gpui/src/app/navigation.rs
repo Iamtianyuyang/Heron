@@ -46,7 +46,12 @@ impl HeronApp {
             || self.pair_menu_open()
             || self.choosing_stroke()
             || self.editing_paper_note()
-            || (self.center_view == CenterView::Document && self.canvas.active)
+            || (self.center_view == CenterView::Document
+                && self.canvas.active
+                && (self.canvas.note_edit.is_some()
+                    || self.canvas.drag.is_some()
+                    || self.canvas.menu.is_some()
+                    || self.canvas.pending_rewire.is_some()))
             || matches!(
                 self.active_input_target(window),
                 Some(
@@ -106,6 +111,9 @@ impl HeronApp {
                 CenterView::Snapshots => {}
                 CenterView::Writing => self.refresh_writing_drafts(cx),
                 CenterView::Settings => {}
+                CenterView::Document if self.canvas.active => {
+                    self.toggle_canvas_from_control(window, cx);
+                }
                 CenterView::Document => {}
             }
             cx.notify();
@@ -146,7 +154,9 @@ impl HeronApp {
                 }
                 self.center_view = CenterView::Document;
                 self.algorithm_ui.clear_input_focus();
-                if self.editing && self.editor.is_some() {
+                if self.canvas.active {
+                    self.toggle_canvas_from_control(window, cx);
+                } else if self.editing && self.editor.is_some() {
                     self.focus_source(window, cx);
                 } else {
                     window.focus(&self.root_focus, cx);

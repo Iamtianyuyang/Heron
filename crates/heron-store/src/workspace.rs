@@ -2054,6 +2054,13 @@ impl Database {
             if let Some(expected) = expected_revision {
                 check_revision(&state, expected)?;
             }
+            // Only the first open of an uninitialized project can start from
+            // an absent interchange file. Re-check inside the write transaction.
+            if read.hash.is_none() && (state.loaded || expected_revision.is_some()) {
+                return Err(WorkspaceError::Validation(
+                    "未找到 theory/links.yaml，数据库中的关联和撤销记录已保留。".into(),
+                ));
+            }
             write_all_records(connection, project_key, &file)?;
             clear_changes(connection, project_key)?;
             connection.execute(

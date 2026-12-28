@@ -25,6 +25,12 @@ The [window](../crates/heron-gpui/src/app.rs) draws the global bar, one workspac
 | 写作 | New draft form and existing drafts | Markdown editor or preview | Create the first draft, then save edits to the open draft. |
 | 设置 | 通用, 窗口, 数据 and 关于 | Only the selected group | Change the setting in place. Indicate when restarting the window is necessary. |
 
+## Returning to the document
+
+The first page button stays in the same place. On another page it reads **返回对照** when a paper and source are open together, or **返回文档** for a single document. Compact windows use a back arrow and the destination.
+
+**画布** keeps the current document open. Use **← 返回论文与代码** above the canvas, the sidebar's **返回**, or the **文档** page button. A single document has **← 返回文档**. On a single PDF, **对照** opens the source comparison. Escape dismisses an active interaction or a new selection before it leaves the canvas. Save or cancel unfinished edits first.
+
 ## Reading across columns
 
 The layout uses the project’s existing native GPUI controls. The [Apple split-view guidance](https://developer.apple.com/design/human-interface-guidelines/split-views) informs the separation of navigation and content. [Google’s adaptive layouts](https://developer.android.com/develop/adaptive-apps/guides/canonical-layouts) inform when supporting information can share the screen.
