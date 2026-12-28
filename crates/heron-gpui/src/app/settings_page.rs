@@ -24,6 +24,7 @@ impl HeronApp {
     }
 
     /// 用户没手动改过「减少动效」时，跟随系统设置；改过就不再漂移。
+    #[cfg(windows)]
     pub(crate) fn follows_system_motion(&self) -> bool {
         self.ui_settings.reduce_motion.is_none()
     }
