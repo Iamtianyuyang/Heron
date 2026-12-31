@@ -1,0 +1,28 @@
+# 单文件例外：目录归属不适用于这个文件的实际情况。
+# 格式：layer <TAB> 文件路径 <TAB> 分区名 <TAB> 备注
+# 备注里出现「搬迁时拆分」的文件，表示它同时做两层的事，需要先拆再搬。
+presentation	crates/heron-gpui/src/app/algorithms.rs	gpui-algorithms-panel	算法面板的绘制与列表状态
+presentation	crates/heron-gpui/src/app/canvas.rs	gpui-canvas	画布绘制与坐标换算
+presentation	crates/heron-gpui/src/app/canvas_input.rs	gpui-canvas-input	画布输入绑定与手势转发
+presentation	crates/heron-gpui/src/app/canvas_ui.rs	gpui-canvas-ui	画布上层的可视元件（搬迁时拆分）
+presentation	crates/heron-gpui/src/app/chrome.rs	gpui-chrome	顶栏与窗口装饰的绘制
+presentation	crates/heron-gpui/src/app/code_outline.rs	gpui-code-outline	代码大纲面板（搬迁时拆分）
+presentation	crates/heron-gpui/src/app/markdown_view.rs	gpui-markdown-view	Markdown 渲染
+presentation	crates/heron-gpui/src/app/settings_page.rs	gpui-settings-page	设置页面的布局与表单（搬迁时拆分）
+presentation	crates/heron-gpui/src/app/shell.rs	gpui-shell	应用外壳布局（搬迁时拆分）
+presentation	crates/heron-gpui/src/app/tool_motion.rs	gpui-tool-motion	工具切换的动效参数与绘制
+presentation	crates/heron-gpui/src/app/tool_skins.rs	gpui-tool-skins	工具皮肤选择界面
+presentation	crates/heron-gpui/src/app/widgets.rs	gpui-widgets	公共绘制小件
+application	crates/heron-gpui/src/app.rs	gpui-root	HeronApp 根状态机与根视图（搬迁时拆分）
+application	crates/heron-gpui/src/app/inspector_edit.rs	gpui-inspector-edit	属性编辑的提交规则（搬迁时拆分）
+application	crates/heron-gpui/src/app/mcp.rs	gpui-mcp	MCP 面板的调用与编排（搬迁时拆分）
+application	crates/heron-gpui/src/app/snapshots.rs	gpui-snapshots	快照复制与检查点编排（搬迁时拆分）
+application	crates/heron-gpui/src/app/writing.rs	gpui-writing	写作面板的文档状态（搬迁时拆分）
+# ---- 文件名约定：这些后缀/名字的文件在 gpui 里一律是表现 ----
+presentation	*/view.rs	gpui-view	视图模块
+presentation	*/view/	gpui-view	视图目录（这个在后缀规则里按目录前缀匹配）
+presentation	*_ui.rs	gpui-ui	某功能的可视元件
+presentation	*/widgets.rs	gpui-widgets	公共绘制小件
+presentation	*/icons.rs	gpui-icons	图标绘制
+presentation	*/keyboard.rs	gpui-keyboard	快捷键绑定与转发
+presentation	*/controls.rs	gpui-controls	控件绘制

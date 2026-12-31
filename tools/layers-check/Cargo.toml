@@ -1,0 +1,14 @@
+[package]
+name = "layers-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# 独立于 Heron workspace 的小工具：只用 std，不引入任何第三方依赖。
+[workspace]
+
+[[bin]]
+name = "layers-check"
+path = "src/main.rs"
+
+[dependencies]

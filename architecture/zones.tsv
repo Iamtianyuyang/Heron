@@ -1,0 +1,33 @@
+# 职责分区表：一个目录里的代码实际在做哪一层的事。
+# 与 layers.tsv 的区别：layers.tsv 说「文件现在在哪里」，本表说「它应该在哪一层」。
+# 格式：layer <TAB> 目录前缀 <TAB> 分区名 <TAB> 备注（最长前缀优先）
+# 判定口径：
+#   presentation   画出来、排出来、接收输入并转发的东西（视图、设计系统、绘制、输入绑定）
+#   application    状态与规则本身（用例、决策、计划、校验）
+#   infrastructure 与外部世界直接打交道（文件系统、SQLite、子进程、网络、MCP、测量探针）
+#
+# ---- heron-gpui 入口与外部适配 ----
+presentation	crates/heron-gpui/src/main.rs	gpui-entry	进程入口：装配 HeronApp 并打开窗口
+infrastructure	crates/heron-gpui/src/performance.rs	gpui-probe	只做计时与统计探针，不参与渲染也不参与业务
+# ---- heron-gpui: 纯表现 ----
+presentation	crates/heron-gpui/src/app/design/	gpui-design	设计系统：颜色、间距、字体、控件与动效参数
+presentation	crates/heron-gpui/src/app/tool_skins/	gpui-tool-skins	工具皮肤的数据与绘制
+presentation	crates/heron-gpui/src/app/shell/	gpui-shell	应用外壳布局（顶栏、分栏骨架）
+# ---- heron-gpui: 应用逻辑（gpui 里承载状态机的部分，最终要下沉到 heron-app）----
+application	crates/heron-gpui/src/app/	gpui-app	HeronApp 状态机：交互决策、锚点规划、草稿、快照与持久化编排
+# ---- heron-app 的 fs/子进程/外部服务适配器 ----
+infrastructure	crates/heron-app/src/files.rs	app-files	文件读写与目录扫描
+infrastructure	crates/heron-app/src/files/	app-files	文件读写与目录扫描
+infrastructure	crates/heron-app/src/search.rs	app-search	全文检索落盘与查询
+infrastructure	crates/heron-app/src/search_symbols.rs	app-search	符号检索
+infrastructure	crates/heron-app/src/code_symbols.rs	app-code-symbols	代码符号提取
+infrastructure	crates/heron-app/src/code_memory.rs	app-code-memory	外部代码索引服务客户端
+infrastructure	crates/heron-app/src/latex.rs	app-latex	LaTeX 片段处理
+infrastructure	crates/heron-app/src/settings.rs	app-settings	设置文件读写
+infrastructure	crates/heron-app/src/writing.rs	app-writing	写作资产落盘
+infrastructure	crates/heron-app/src/algorithms.rs	app-algorithms	算法脚本调用外部进程
+# ---- heron-app 其余：用例与规则 ----
+application	crates/heron-app/	app-core	会话、快照、项目锁、研究归档等用例
+# ---- heron-app 的共享契约与基准示例 ----
+infrastructure	crates/heron-app/src/error.rs	app-error	共享错误类型：各层都要用，必须落在最低层
+infrastructure	crates/heron-app/examples/	app-bench	基准与对齐示例

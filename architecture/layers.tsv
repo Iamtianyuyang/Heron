@@ -1,0 +1,55 @@
+# 位置 → 层 的归属规则（Heron 三层架构）
+#
+# 格式（TAB 分隔，共 4 列）：
+#   layer <TAB> path-prefix <TAB> zone <TAB> note
+#
+# layer 取值只有三个：
+#   presentation    表现层：把状态画成界面、把输入翻译成命令
+#   application     应用逻辑层：用例编排、状态机、事务边界、撤销/重做
+#   infrastructure  数据与基础设施层：领域模型、持久化、解析、索引、子进程、IPC
+#
+# 匹配方式：路径最长前缀优先；目录前缀必须以 / 结尾，单文件写完整路径。
+# 每个源码文件必须恰好命中一条规则，未命中或命中多条都属于违规。
+# 校验与统计由 tools/layers-check 执行：
+#   cargo run --manifest-path tools/layers-check/Cargo.toml -- --root .
+#
+# 注意：本文件描述「代码现在真正放在哪里、这一层在当前位置应当承担什么」。
+# 当文件被搬到新的层目录时，同步改本文件；搬完之后本文件即目标布局。
+
+# ── 数据与基础设施层：纯领域模型、持久化、解析、系统调用 ──────────────────
+infrastructure	crates/heron-domain/	domain-model	纯类型、校验、路径规则；不碰 IO
+infrastructure	crates/heron-store/	persistence	SQLite schema、读写、迁移
+infrastructure	crates/heron-index/	code-index	符号抽取、结构索引、slug
+infrastructure	crates/heron-pdf/	pdf-decode	PDF 解码、页面几何、文本抽取
+infrastructure	crates/heron-markdown/	markdown-parse	Markdown 与公式解析、模型
+infrastructure	crates/heron-process/	process	子进程封装、容器化执行约束
+infrastructure	crates/heron-exec/	file-io	文件句柄、文件身份、稳定读取
+infrastructure	crates/heron-network/	sidecar-client	Go sidecar 的 IPC 客户端
+infrastructure	crates/heron-editor/	text-model	文本缓冲区、编码、编辑操作
+infrastructure	crates/test_support/	test-support	测试夹具
+infrastructure	services/heron-network/	sidecar-service	Go 网络服务（文档覆盖，本轮不改）
+
+# heron-app 里直接操作外部资源的适配器：留在本 crate，但属于基础设施层
+infrastructure	crates/heron-app/src/files.rs	file-access	文件读取与编码嗅探
+infrastructure	crates/heron-app/src/files/	file-access	目录列举与条目读取
+infrastructure	crates/heron-app/src/search.rs	file-search	磁盘全文扫描
+infrastructure	crates/heron-app/src/search_symbols.rs	file-search	符号级磁盘扫描
+infrastructure	crates/heron-app/src/code_symbols.rs	code-outline	本地轻量解析器
+infrastructure	crates/heron-app/src/code_memory.rs	external-mcp-client	codebase-memory-mcp 会话
+infrastructure	crates/heron-app/src/latex.rs	tex-toolchain	本机 TeX 调用与产物读取
+infrastructure	crates/heron-app/src/settings.rs	user-settings-io	用户配置文件读写
+infrastructure	crates/heron-app/src/writing.rs	source-write-io	源码写盘与原子替换
+infrastructure	crates/heron-app/src/algorithms.rs	project-scan	项目算法结构扫描
+infrastructure	crates/heron-app/examples/	benchmark	基准与对齐示例
+
+# ── 应用逻辑层：用例、状态机、事务边界 ──────────────────────────────────
+application	crates/heron-app/	use-cases	会话、块/端口/连线、历史、偏好、快照
+application	crates/heron-mcp/	inbound-adapter	对外 MCP 服务端（外部 agent 的入口）
+
+# ── 表现层：GPUI 窗口、设计系统、渲染 ───────────────────────────────────
+presentation	crates/heron-gpui/	gpui-shell	窗口、视图、设计系统、输入绑定、绘制
+
+# ── 规划中：阶段三会把上面三条粗规则细化为下面的层目录 ────────────────────
+# 迁移完成后，crates/heron-gpui 与 crates/heron-app 会各自拆成
+#   src/presentation/  src/application/  src/infrastructure/
+# 届时把上面 3 条改成 6 条细规则，本文件即最终布局的单一事实来源。
