@@ -3,6 +3,9 @@ use gpui::CursorStyle;
 
 impl Overlay {
     pub(super) fn closest_wire(&self, position: Point<Pixels>) -> Option<&str> {
+        if self.bundle_handle_at(position) {
+            return None;
+        }
         let radius = if self.wire_tool { 6. } else { 7. };
         self.wires
             .iter()

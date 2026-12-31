@@ -45,6 +45,15 @@ pub(super) fn heading(label: impl Into<SharedString>) -> gpui::Div {
         .child(label.into())
 }
 
+pub(super) fn section_title(label: impl Into<SharedString>) -> gpui::Div {
+    div()
+        .text_size(px(tokens::BODY))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(rgb(tokens::TEXT))
+        .whitespace_normal()
+        .child(label.into())
+}
+
 pub(super) fn caption(label: impl Into<SharedString>) -> gpui::Div {
     div()
         .text_size(px(tokens::CAPTION))

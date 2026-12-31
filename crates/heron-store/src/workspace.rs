@@ -42,7 +42,7 @@ pub use source_drafts::{SourceDraft, SourceDraftPath};
 mod stickies;
 pub use stickies::{StickyAnchor, StickyChange, StickyNote};
 
-pub const WORKSPACE_SCHEMA_VERSION: i32 = 15;
+pub const WORKSPACE_SCHEMA_VERSION: i32 = 16;
 const MAX_LINKS_BYTES: u64 = 1024 * 1024;
 const MAX_READING_POSITIONS: usize = 512;
 const MAX_MARGIN_NOTE_KEY_BYTES: usize = 512;
@@ -204,7 +204,15 @@ CREATE TABLE IF NOT EXISTS workspace_change_rows (
 );
 CREATE TABLE IF NOT EXISTS workspace_reading_preferences (
     project_key TEXT PRIMARY KEY NOT NULL,
-    stroke_mode TEXT NOT NULL DEFAULT 'auto' CHECK (stroke_mode IN ('auto', 'focus', 'all', 'hidden')),
+    stroke_mode TEXT NOT NULL DEFAULT 'all' CHECK (stroke_mode IN ('auto', 'focus', 'all', 'hidden')),
+    FOREIGN KEY (project_key) REFERENCES workspace_projects (project_key) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS workspace_wire_layouts (
+    project_key TEXT NOT NULL,
+    document_path TEXT NOT NULL,
+    source_path TEXT NOT NULL,
+    layout_json TEXT NOT NULL,
+    PRIMARY KEY (project_key, document_path, source_path),
     FOREIGN KEY (project_key) REFERENCES workspace_projects (project_key) ON DELETE CASCADE
 );
 CREATE TABLE IF NOT EXISTS workspace_reading_pairs (

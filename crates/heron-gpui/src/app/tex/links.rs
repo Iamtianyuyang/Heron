@@ -19,6 +19,15 @@ impl Target {
             self.last.saturating_add(1)
         )
     }
+    /// An off-file destination only names its file and line; the empty hash
+    /// marks that this Target never claims to match the open code.
+    pub(super) fn lead_only(&self, app: &HeronApp) -> bool {
+        self.hash.is_empty()
+            && app
+                .reading_pair
+                .as_ref()
+                .is_some_and(|p| p.path != self.path)
+    }
 }
 impl HeronApp {
     pub(super) fn records(&self) -> impl Iterator<Item = Hit> + '_ {

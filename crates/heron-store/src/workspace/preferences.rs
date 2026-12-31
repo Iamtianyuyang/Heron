@@ -1,13 +1,17 @@
 use super::{params, require_project, Database, OptionalExtension, WorkspaceError};
+use std::collections::BTreeMap;
 
 mod pair;
 pub use pair::ReadingPairPreference;
 
+/// A project without a stored choice shows every regular wire. Only the
+/// absence of a row resolves to this default; a saved `auto`, `focus` or
+/// `hidden` row keeps exactly the mode the user picked.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum StrokeMode {
-    #[default]
     Auto,
     Focus,
+    #[default]
     All,
     Hidden,
 }
@@ -138,6 +142,16 @@ impl Database {
         preferences: ReadingPreferences,
         pairs: &[ReadingPairPreference],
     ) -> Result<(), WorkspaceError> {
+        self.save_reading_choices_with_layouts(project_key, preferences, pairs, &BTreeMap::new())
+    }
+
+    pub fn save_reading_choices_with_layouts(
+        &self,
+        project_key: &str,
+        preferences: ReadingPreferences,
+        pairs: &[ReadingPairPreference],
+        layouts: &BTreeMap<(String, String), Option<String>>,
+    ) -> Result<(), WorkspaceError> {
         for pair in pairs {
             pair.validate()?;
         }
@@ -169,7 +183,44 @@ impl Database {
             for pair in pairs {
                 pair.save(connection, project_key)?;
             }
+            for ((document_path, source_path), layout) in layouts {
+                if let Some(layout_json) = layout {
+                    connection.execute(
+                        "INSERT INTO workspace_wire_layouts
+                             (project_key, document_path, source_path, layout_json)
+                             VALUES (?1, ?2, ?3, ?4)
+                         ON CONFLICT(project_key, document_path, source_path) DO UPDATE SET
+                             layout_json = excluded.layout_json",
+                        params![project_key, document_path, source_path, layout_json],
+                    )?;
+                } else {
+                    connection.execute(
+                        "DELETE FROM workspace_wire_layouts
+                         WHERE project_key = ?1 AND document_path = ?2 AND source_path = ?3",
+                        params![project_key, document_path, source_path],
+                    )?;
+                }
+            }
             Ok(())
         })
+    }
+
+    pub fn wire_layouts(
+        &self,
+        project_key: &str,
+    ) -> Result<BTreeMap<(String, String), String>, WorkspaceError> {
+        let connection = self.connect().map_err(WorkspaceError::Database)?;
+        require_project(&connection, project_key)?;
+        let mut statement = connection.prepare(
+            "SELECT document_path, source_path, layout_json
+             FROM workspace_wire_layouts WHERE project_key = ?1
+             ORDER BY document_path, source_path",
+        )?;
+        let mut rows = statement.query([project_key])?;
+        let mut layouts = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            layouts.insert((row.get(0)?, row.get(1)?), row.get(2)?);
+        }
+        Ok(layouts)
     }
 }

@@ -161,23 +161,39 @@ pub(in crate::app) fn start_view(
         .p(px(tokens::PAGE_PAD))
         .gap(px(tokens::SECTION_GAP))
         .bg(rgb(tokens::PANEL))
-        .child(div().flex_none().pb(px(tokens::GRID)).child(mark))
         .child(
             div()
-                .text_size(px(tokens::TITLE))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgb(tokens::TEXT))
-                .child(title),
-        )
-        .child(
-            div()
-                .max_w(px(400.))
-                .text_center()
-                .text_size(px(tokens::BODY))
-                .text_color(rgb(tokens::MUTED))
-                .line_height(px(22.))
-                .whitespace_normal()
-                .child(detail),
+                .flex_none()
+                .w_full()
+                .min_w(px(0.))
+                .max_w(px(420.))
+                .flex()
+                .flex_col()
+                .gap(px(2. * tokens::GRID))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(3. * tokens::GRID))
+                        .child(div().flex_none().child(mark))
+                        .child(
+                            div()
+                                .min_w(px(0.))
+                                .text_size(px(tokens::TITLE))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(rgb(tokens::TEXT))
+                                .child(title),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(tokens::BODY))
+                        .text_color(rgb(tokens::MUTED))
+                        .line_height(px(22.))
+                        .whitespace_normal()
+                        .child(detail),
+                ),
         )
 }
 

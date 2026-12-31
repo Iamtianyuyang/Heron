@@ -146,12 +146,14 @@ fn virtual_rows_select_the_real_branch_by_keyboard_and_mouse(cx: &mut TestAppCon
     view.run_until_parked();
     app.read_with(&*view, |app, _| {
         check_pair(app, "lnk_noise_65", OTHER, BRANCH, 10);
+        assert_eq!(app.status.message, "第 10 行");
         assert_eq!(app.highlight, Some((5, 5)));
     });
     open(view, &app, "MoDeL L13 推导第66项 theory/z src/z", 1);
     click(view, "association-lnk_noise_66");
     app.read_with(&*view, |app, _| {
         check_pair(app, "lnk_noise_66", OTHER, BRANCH, 13);
+        assert_eq!(app.status.message, "第 13 行");
         assert_eq!(app.selected_region.as_deref(), Some("reg_noise_65"));
     });
     open(view, &app, "src/train.py 推导第31项", 1);

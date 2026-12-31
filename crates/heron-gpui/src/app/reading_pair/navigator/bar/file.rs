@@ -53,12 +53,20 @@ impl HeronApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let id = "btn-quick-open";
+        let is_paper = lead == Some("论文") || selector == "desk-paper-path";
+        let aria = if is_paper {
+            format!("论文 · {tip}")
+        } else {
+            tip.clone()
+        };
         let button = div()
             .id(id)
             .debug_selector(move || id.into())
             .role(gpui::Role::Button)
-            .aria_label(tip.clone())
-            .tooltip(move |_, cx| cx.new(|_| sidebar::NavigationTip(tip.clone())).into())
+            .aria_label(aria)
+            .when(!self.search_open, |item| {
+                item.tooltip(move |_, cx| cx.new(|_| sidebar::NavigationTip(tip.clone())).into())
+            })
             .when(lead.is_some(), |item| item.flex_none())
             .min_w(px(12. * tokens::GRID))
             .w(width)
@@ -76,6 +84,12 @@ impl HeronApp {
                 item.child(div().flex_none().text_color(rgb(WARN)).child("● "))
             })
             .when_some(lead, |item, lead| {
+                // In tight slots the filename matters more than the document
+                // glyph: keep a fixed left inset and drop the glyph so the
+                // full name gets the room.
+                if lead == "论文" && width < px(super::layout::FILE_MIN) {
+                    return item.child(div().flex_none().w(px(tokens::GRID)));
+                }
                 item.child(
                     div()
                         .flex_none()
@@ -90,23 +104,28 @@ impl HeronApp {
                                     crate::app::design::icons::Icon::Document
                                         .draw(16., tokens::MUTED),
                                 )
-                                .when(width >= px(200.), |el| el.child(lead).pr(px(tokens::GRID)))
                                 .into_any_element()
                         } else {
                             div().child(lead).into_any_element()
                         }),
                 )
             })
-            .child(
-                div()
+            .child({
+                let text = div()
                     .debug_selector(move || selector.into())
                     .flex_1()
                     .min_w(px(0.))
                     .truncate()
-                    .text_ellipsis_start()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(title),
-            );
+                    .font_weight(gpui::FontWeight::SEMIBOLD);
+                if is_paper {
+                    text.text_ellipsis_middle()
+                        .text_size(px(self.nav_font.max(tokens::BODY)))
+                        .text_color(rgb(tokens::TEXT))
+                        .child(title)
+                } else {
+                    text.text_ellipsis_start().child(title)
+                }
+            });
         controls::press_button(
             button,
             cx.listener(|app, _: &gpui::ClickEvent, window, cx| {

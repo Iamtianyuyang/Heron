@@ -72,6 +72,7 @@ fn stale_code_anchor_never_follows_a_similar_symbol(cx: &mut TestAppContext) {
     app.read_with(&*view, |app, _| {
         assert_eq!(app.selected_link.as_deref(), Some("lnk_noise_65"));
         assert!(!app.located_wire("lnk_noise_65"));
+        assert_eq!(app.status.message, "关联位置待核对");
         assert_eq!(app.editor_cursor_position().unwrap().line, 0);
     });
 }

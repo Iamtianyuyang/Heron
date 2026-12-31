@@ -183,6 +183,13 @@ fn three_columns_resize_and_preserve_reading_layout(cx: &mut TestAppContext) {
         );
     }
     let resized = v.debug_bounds("tex-source-pane").unwrap();
+    v.simulate_resize(size(px(960.), px(640.)));
+    v.run_until_parked();
+    assert!(v.debug_bounds("tex-divider").is_none());
+    let stacked = v.debug_bounds("tex-source-pane").unwrap();
+    let below = v.debug_bounds("tex-pdf-pane").unwrap();
+    assert!(stacked.bottom() <= below.top() + px(1.));
+    assert!(v.debug_bounds("editor-scroll").is_some());
     v.simulate_resize(size(px(897.), px(680.)));
     v.run_until_parked();
     assert!(v.debug_bounds("tex-divider").is_none());
@@ -319,8 +326,38 @@ fn zoomed_insert_keeps_actions_and_source_in_view(cx: &mut TestAppContext) {
     click(v, "tex-store");
     pump_visual_until(v, &app, |a| !a.tex.saving && a.has_inserts());
     let id = app.read_with(&*v, |a, _| a.records().next().unwrap().id);
+    // One atom keeps one paper row: the math child's tighter leading must not
+    // make a single-row formula shorter than the saved source row beside it.
+    v.run_until_parked();
+    let math = v.debug_bounds("tex-math-viewport").unwrap();
+    let source_row = v.debug_bounds("tex-source-text").unwrap();
+    assert!(
+        (math.size.height - source_row.size.height).abs() <= px(1.1),
+        "math row {:?} does not match source row {:?}",
+        math.size.height,
+        source_row.size.height
+    );
     let controls: [&'static str; 3] = ["move", "fold", "edit"]
         .map(|action| &*Box::leak(format!("tex-{action}-{id}").into_boxed_str()));
+    let options: &'static str = Box::leak(format!("tex-options-{id}").into_boxed_str());
+    let edit = controls[2];
+    let source_mode: &'static str = Box::leak(format!("tex-mode-{id}-Source").into_boxed_str());
+    // A saved insert reads quietly: the way back into editing plus one More.
+    // Move and fold stay inside the opened controls, not on the reading paper.
+    check(v, edit);
+    check(v, options);
+    for action in [controls[0], controls[1]] {
+        assert!(
+            v.debug_bounds(action).is_none(),
+            "{action} showed while reading"
+        );
+    }
+    assert!(
+        v.debug_bounds(source_mode).is_none(),
+        "mode switches showed while reading"
+    );
+    click(v, options);
+    v.run_until_parked();
     for x in [0., -1000.] {
         app.update_in(v, |a, _, cx| {
             let scroll = &a.tex.scroll;
@@ -329,12 +366,27 @@ fn zoomed_insert_keeps_actions_and_source_in_view(cx: &mut TestAppContext) {
         });
         v.run_until_parked();
         check(v, "tex-source-text");
+        check(v, source_mode);
         for action in controls {
             check(v, action);
         }
+        check(v, options);
     }
     click(v, controls[1]);
     assert!(v.debug_bounds("tex-source-text").is_none());
     click(v, controls[1]);
     check(v, "tex-source-text");
+    // 完成 closes the controls again, and More reopens them.
+    click(v, options);
+    v.run_until_parked();
+    for action in [controls[0], controls[1], source_mode] {
+        assert!(v.debug_bounds(action).is_none(), "{action} stayed open");
+    }
+    check(v, edit);
+    check(v, options);
+    click(v, options);
+    v.run_until_parked();
+    for action in controls {
+        check(v, action);
+    }
 }

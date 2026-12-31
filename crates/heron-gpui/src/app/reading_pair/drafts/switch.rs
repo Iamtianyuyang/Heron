@@ -198,6 +198,7 @@ impl HeronApp {
                 margins: Default::default(),
             });
         }
+        self.restore_wire_layout();
         self.reset_shared_editor_state();
         self.component = buffer.component;
         self.editor = Some(buffer.editor);

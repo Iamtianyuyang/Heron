@@ -20,8 +20,8 @@ impl HeronApp {
     /// the destination to the bottom edge. Reserve only what this selection
     /// can use. This changes scroll geometry without adding rows to the file.
     pub(in crate::app) fn source_content_height(&self, rows: usize) -> Pixels {
-        let text =
-            px(EDITOR_TOP_PADDING + rows as f32 * EDITOR_LINE_HEIGHT + EDITOR_BOTTOM_PADDING);
+        let pitch = self.editor_wrap.row_height();
+        let text = px(EDITOR_TOP_PADDING + rows as f32 * pitch + EDITOR_BOTTOM_PADDING);
         let Some(pair) = &self.reading_pair else {
             return text;
         };
@@ -45,7 +45,7 @@ impl HeronApp {
             column: 0,
         });
         let height = self.editor_scroll.bounds().size.height;
-        let start = px(EDITOR_TOP_PADDING + first as f32 * EDITOR_LINE_HEIGHT);
+        let start = px(EDITOR_TOP_PADDING + first as f32 * pitch);
         text.max(start + height * 0.8)
     }
 
@@ -89,7 +89,7 @@ impl HeronApp {
         max_shift: Pixels,
         height: Pixels,
     ) -> Pixels {
-        let row = px(EDITOR_LINE_HEIGHT);
+        let row = px(self.editor_wrap.row_height());
         if max_shift < row || selected.region_id.is_none() || self.research_copy_open() {
             return px(0.);
         }
@@ -237,7 +237,7 @@ impl HeronApp {
             column: 0,
         });
         let height = viewport.size.height;
-        let block_height = px((after - first) as f32 * EDITOR_LINE_HEIGHT);
+        let block_height = px((after - first) as f32 * self.editor_wrap.row_height());
 
         let passage = selected.and_then(|id| self.page_links().find(|(_, link, _)| &link.id == id));
         let layout = pair.anchors.layout.get();
@@ -259,13 +259,14 @@ impl HeronApp {
         };
         // Prefer an aligned first row with some surrounding context. When the
         // viewport limits this, the wire can still land further into the block.
-        let row = px(EDITOR_LINE_HEIGHT);
+        let row = px(self.editor_wrap.row_height());
         let margin = if block_height <= row * 3. {
             height * 0.2
         } else {
             row
         };
-        let first_center = px(EDITOR_TOP_PADDING + first as f32 * EDITOR_LINE_HEIGHT) + row * 0.5;
+        let first_center =
+            px(EDITOR_TOP_PADDING + first as f32 * self.editor_wrap.row_height()) + row * 0.5;
         let top = margin + row * 0.5;
         // A long wrapped function can exceed the viewport. Reserve its first ten
         // rows rather than pinning its first line to the top, far from the paper.

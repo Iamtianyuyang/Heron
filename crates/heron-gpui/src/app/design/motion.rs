@@ -1,6 +1,9 @@
 use std::time::{Duration, Instant};
 
-use gpui::{App, ElementId, SpringAnimation, SpringConfig, SpringPlayback, Window};
+use gpui::{
+    Animation, AnimationExt, App, ElementId, IntoElement, SpringAnimation, SpringConfig,
+    SpringPlayback, Window,
+};
 use gpui_component::animation::cubic_bezier;
 
 #[cfg(test)]
@@ -9,6 +12,25 @@ mod tests;
 const ROW_LIMIT: usize = 8;
 const ROW_DELAY: Duration = Duration::from_millis(16);
 const ROW_DURATION: Duration = Duration::from_millis(160);
+
+/// A restrained fade used when a region's content is replaced in place.
+/// The element keeps its layout slot; only opacity animates.
+pub(in crate::app) fn appear<E: IntoElement + gpui::Styled + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    cx: &App,
+) -> gpui::AnyElement {
+    if cx.reduce_motion() {
+        return element.into_any_element();
+    }
+    element
+        .with_animation(
+            id,
+            Animation::new(ROW_DURATION).with_easing(cubic_bezier(0.16, 1., 0.3, 1.)),
+            |el, t| el.opacity(0.65 + 0.35 * t),
+        )
+        .into_any_element()
+}
 
 pub(super) fn spring(target: f32, animate: bool) -> SpringAnimation<f32> {
     let spring = SpringAnimation::new(SpringConfig::new(360., 32., 1.)).to(target);

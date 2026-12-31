@@ -96,6 +96,10 @@ fn confirms_a_copy_then_edits_and_compares_without_touching_originals(cx: &mut T
             Some(Stage::Failed(message)) => panic!("{message}"),
             _ => panic!("no preview"),
         });
+        assert!(
+            view.debug_bounds("desk-copy-cancel").unwrap().right()
+                < view.debug_bounds("desk-copy-confirm").unwrap().left()
+        );
         assert!(!destination.exists());
         if !confirm {
             app.update_in(view, |app, _, cx| {

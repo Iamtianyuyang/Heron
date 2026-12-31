@@ -164,6 +164,11 @@ impl HeronApp {
             .as_ref()
             .and_then(|session| session.sticky(id))
             .map(|note| note.id.clone());
+        self.tool_effects.clip = self
+            .stickies
+            .selected
+            .clone()
+            .map(|id| (id, std::time::Instant::now()));
     }
 
     pub(in crate::app::reading_pair) fn open_sticky_at(

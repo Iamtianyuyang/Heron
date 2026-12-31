@@ -1,9 +1,11 @@
 //! Session-only manuscript layout. Neither divider writes the paper reader's split.
 use super::*;
 
-const MIN_SOURCE: f32 = 268.;
-const MIN_PDF: f32 = 270.;
-const MIN_CODE: f32 = 360.;
+// 1152 px of available width after the rails; below that the triple falls back
+// to the compact layout, and `resolve` recovers the remembered ratios above it.
+const MIN_SOURCE: f32 = 360.;
+const MIN_PDF: f32 = 372.;
+const MIN_CODE: f32 = 420.;
 
 #[derive(Clone, Copy)]
 pub(in crate::app) struct Widths {
@@ -66,6 +68,12 @@ impl Desk {
             return None;
         }
         self.columns.resolve(width)
+    }
+    /// Reference width for the paired source type: the narrower of the source
+    /// and code columns times `1.25`, so a wide triple still earns larger type.
+    pub(in crate::app) fn paired_type_width(&self) -> Option<f32> {
+        self.widths
+            .map(|widths| f32::from(widths.source.min(widths.pair - widths.source)) * 1.25)
     }
     pub(in crate::app) fn dragging_columns(&self) -> bool {
         self.columns.drag.is_some()
@@ -222,6 +230,11 @@ mod tests {
             enabled: true,
             ..Default::default()
         };
+        assert!(c.resolve(px(1151.)).is_none());
+        let min = c.resolve(px(1152.)).unwrap();
+        assert_eq!(min.source, px(360.));
+        assert_eq!(min.pair, px(732.));
+        assert_eq!(min.total - min.pair, px(420.));
         let initial = c.resolve(px(1450.)).unwrap();
         c.resize(initial, false, px(2000.));
         let a = c.resolve(initial.total).unwrap();

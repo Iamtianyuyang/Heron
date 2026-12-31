@@ -74,6 +74,7 @@ fn actions_follow_the_visible_dock_and_leave_the_top_bar_in_place(cx: &mut TestA
     assert_actions(&app, view);
     let track = view.debug_bounds("desk-top-bar").unwrap();
     let card = view.debug_bounds("inspector-summary-surface").unwrap();
+    assert!(view.debug_bounds("pair-inspector-close").unwrap().bottom() <= card.top());
     let edit = view.debug_bounds("pair-inspector-edit").unwrap();
     let rows = app.read_with(&*view, |app, _| app.inspector_visible_keys(0..5).len());
     assert!(rows > 0);

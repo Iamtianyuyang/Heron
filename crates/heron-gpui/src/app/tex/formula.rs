@@ -42,8 +42,14 @@ pub(super) struct PaperType {
 fn atom(node: &MathNode, font: f32, margin: f32) -> gpui::Div {
     div()
         .flex_none()
+        .flex()
+        .flex_col()
+        .justify_center()
         .whitespace_nowrap()
-        .line_height(px(font * 1.25))
+        .line_height(px(tokens::paper_leading(font)))
+        // The math child sets its own tighter leading, so the atom keeps the
+        // paper row as a floor while a fraction or script can grow past it.
+        .min_h(px(tokens::paper_leading(font)))
         .child(crate::markdown_view::render_math_with_margin(
             node, font, 0x161616, margin,
         ))
@@ -133,7 +139,7 @@ pub(super) fn preview(
         .flex_wrap()
         .items_center()
         .justify_center()
-        .gap(px(base * 0.08))
+        .gap_x(px(base * 0.08))
         .w_full();
     for node in &formula.layout.nodes {
         if matches!(node, MathNode::LineBreak) {

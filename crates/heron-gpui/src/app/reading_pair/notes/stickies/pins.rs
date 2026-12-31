@@ -1,7 +1,102 @@
 use super::*;
 
-const HEIGHT: f32 = 7. * tokens::GRID;
-const WIDTH: f32 = 32. * tokens::GRID;
+pub(super) const HEIGHT: f32 = 7. * tokens::GRID;
+pub(super) const WIDTH: f32 = 32. * tokens::GRID;
+/// Warm ivory paper for a pinned note: quieter than a white panel and
+/// distinct from the neutral reading surfaces around it.
+const PIN_PAPER: u32 = 0xFBF6E8;
+/// The left inset that carries the paperclip flourish. `tool_motion::clip`
+/// paints its cream sheet inside a 2 DIP margin, so 8 GRID keeps a 24×18
+/// sheet whole and still leaves the text clear of it.
+const CLIP_WIDTH: f32 = 8. * tokens::GRID;
+const CLIP_INSET: f32 = 2.;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CardKind {
+    Pinned { selected: bool },
+    Ghost,
+}
+
+/// The single card frame shared by both sides and by the drag preview, so a
+/// note looks the same wherever it is pinned.
+fn card_shell(id: String, selector: &'static str, kind: CardKind) -> gpui::Stateful<gpui::Div> {
+    let ghost = kind == CardKind::Ghost;
+    let selected = matches!(kind, CardKind::Pinned { selected: true });
+    div()
+        .id(id)
+        .debug_selector(move || selector.to_string())
+        .flex()
+        .items_center()
+        .overflow_hidden()
+        .w(px(WIDTH))
+        .h(px(HEIGHT))
+        .rounded(px(tokens::GRID))
+        .bg(rgb(if ghost {
+            tokens::ACCENT_SOFT
+        } else {
+            PIN_PAPER
+        }))
+        .border_1()
+        .border_color(if ghost || selected {
+            rgb(tokens::ACCENT)
+        } else {
+            rgba(tokens::BORDER_RGBA)
+        })
+        .text_size(px(tokens::BODY))
+}
+
+/// The flourish box. Every edge stays inside the card and the clip is drawn
+/// at the note's left inset instead of inside a separate grip thumbnail.
+pub(super) fn clip_rect(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
+    Bounds::new(
+        bounds.origin + point(px(CLIP_INSET), px(CLIP_INSET)),
+        size(
+            bounds.size.width.min(px(CLIP_WIDTH)) - px(2. * CLIP_INSET),
+            bounds.size.height - px(2. * CLIP_INSET),
+        ),
+    )
+}
+
+fn clip_canvas(entity: &Entity<HeronApp>, clip_id: String) -> AnyElement {
+    let clip_entity = entity.clone();
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            let start = clip_entity
+                .read(cx)
+                .tool_effects
+                .clip
+                .as_ref()
+                .filter(|(id, _)| id == &clip_id)
+                .map(|(_, start)| *start);
+            let progress = crate::app::tool_motion::progress(start, 210., window, cx);
+            crate::app::tool_motion::clip(
+                window,
+                clip_rect(bounds),
+                progress,
+                clip_entity.read(cx).tool_library[3].pack.as_ref(),
+            );
+        },
+    )
+    .flex_none()
+    .w(px(CLIP_WIDTH))
+    .h_full()
+    .into_any_element()
+}
+
+/// One line of the note in the card. The full body stays behind the existing
+/// expanded editor, which a click on this text opens.
+fn card_text(note: &StickyNote, color: u32) -> gpui::Div {
+    div()
+        .flex_1()
+        .min_w(px(0.))
+        .h_full()
+        .flex()
+        .items_center()
+        .pl(px(tokens::GRID))
+        .pr(px(2. * tokens::GRID))
+        .child(div().truncate().text_color(rgb(color)).child(preview(note)))
+}
 
 pub(super) fn card_origin(
     pin: Point<Pixels>,
@@ -80,63 +175,33 @@ fn pin_card(
             });
         }
     };
-    div()
-        .id(format!("sticky-pin-{}", note.id))
-        .debug_selector(move || selector.to_string())
-        .occlude()
-        .flex()
-        .items_center()
-        .overflow_hidden()
-        .w(px(WIDTH))
-        .h(px(HEIGHT))
-        .rounded(px(tokens::CONTROL_RADIUS))
-        .bg(rgb(tokens::PANEL))
-        .border_1()
-        .border_color(if selected {
-            rgb(tokens::ACCENT)
-        } else {
-            rgba(tokens::BORDER_RGBA)
-        })
-        .when(selected, |pin| pin.shadow_md())
-        .text_size(px(tokens::BODY))
-        .on_mouse_down(MouseButton::Right, context)
-        .child(
-            div()
-                .debug_selector(|| "desk-note-grip".into())
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .w(px(6. * tokens::GRID))
-                .h_full()
-                .bg(rgb(if selected { tokens::ACCENT } else { tokens::BG }))
-                .text_color(rgb(if selected {
-                    tokens::PANEL
-                } else {
-                    tokens::MUTED
-                }))
-                .cursor(gpui::CursorStyle::OpenHand)
-                .on_mouse_down(MouseButton::Left, action(true))
-                .child("⠿"),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.))
-                .h_full()
-                .flex()
-                .items_center()
-                .px(px(2. * tokens::GRID))
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, action(false))
-                .child(
-                    div()
-                        .truncate()
-                        .text_color(rgb(tokens::TEXT))
-                        .child(preview(note)),
-                ),
-        )
-        .into_any_element()
+    card_shell(
+        format!("sticky-pin-{}", note.id),
+        selector,
+        CardKind::Pinned { selected },
+    )
+    .occlude()
+    .on_mouse_down(MouseButton::Right, context)
+    .child(
+        div()
+            .debug_selector(|| "desk-note-grip".into())
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(CLIP_WIDTH))
+            .h_full()
+            .cursor(gpui::CursorStyle::OpenHand)
+            .on_mouse_down(MouseButton::Left, action(true))
+            .child(clip_canvas(entity, note.id.clone())),
+    )
+    .child(
+        card_text(note, tokens::TEXT)
+            .cursor_pointer()
+            .hover(|d| d.bg(rgba(tokens::HOVER_RGBA)))
+            .on_mouse_down(MouseButton::Left, action(false)),
+    )
+    .into_any_element()
 }
 
 impl HeronApp {
@@ -235,20 +300,18 @@ impl HeronApp {
                 else {
                     continue;
                 };
-                let ghost = div()
-                    .id(format!("sticky-ghost-{}", note.id))
-                    .debug_selector(|| "desk-note-ghost".into())
-                    .rounded(px(tokens::CONTROL_RADIUS))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .bg(rgb(tokens::ACCENT_SOFT))
-                    .text_color(rgb(tokens::ACCENT))
-                    .text_size(px(tokens::CAPTION))
-                    .px(px(2. * tokens::GRID))
-                    .w(px(WIDTH))
-                    .h(px(HEIGHT))
-                    .truncate()
-                    .child(preview(note))
-                    .into_any_element();
+                let ghost = card_shell(
+                    format!("sticky-ghost-{}", note.id),
+                    "desk-note-ghost",
+                    CardKind::Ghost,
+                )
+                .child(clip_canvas(entity, note.id.clone()))
+                .child(
+                    card_text(note, tokens::ACCENT)
+                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                        .text_size(px(tokens::CAPTION)),
+                )
+                .into_any_element();
                 cards.push((origin, ghost));
                 continue;
             }

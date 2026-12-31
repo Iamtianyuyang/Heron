@@ -29,6 +29,7 @@ impl HeronApp {
             return None;
         }
         let viewport = self.editor_scroll.bounds();
+        let row_height = self.editor_wrap.row_height();
         let layouts = &self.editor_visible_layouts;
         let first_line = anchor.start as usize - 1;
         let last_line = anchor.end.checked_sub(1)? as usize;
@@ -62,11 +63,11 @@ impl HeronApp {
             let origin = viewport.left() + px(EDITOR_GUTTER_WIDTH) + row.indent;
             let start_x = origin + layout.x_for_index(byte_index_for_column(&layout.text, left));
             let end_x = origin + layout.x_for_index(right_byte);
-            let top = viewport.top() + px(EDITOR_TOP_PADDING + *index as f32 * EDITOR_LINE_HEIGHT)
+            let top = viewport.top() + px(EDITOR_TOP_PADDING + *index as f32 * row_height)
                 - self.editor_scroll_offset;
             let bounds = Bounds::from_corners(
                 point(start_x, top),
-                point(end_x.max(start_x + px(1.)), top + px(EDITOR_LINE_HEIGHT)),
+                point(end_x.max(start_x + px(1.)), top + px(row_height)),
             )
             .intersect(&viewport);
             if bounds.size.width > px(0.) && bounds.size.height > px(0.) {
@@ -93,8 +94,8 @@ impl HeronApp {
             top,
             &rows,
             editor.len_lines(),
-            self.editor_scroll.bounds().top(),
-            self.editor_scroll_offset,
+            self.editor_scroll.bounds().top() - self.editor_scroll_offset,
+            self.editor_wrap.row_height(),
             position.y,
         )
     }
@@ -115,6 +116,7 @@ impl HeronApp {
         }
         let layouts = &self.editor_visible_layouts;
         let viewport = self.editor_scroll.bounds();
+        let row_height = self.editor_wrap.row_height();
         let first_line = anchor.start as usize - 1;
         let last_line = anchor.end.saturating_sub(1) as usize;
         let Some(start) = column_position(editor, first_line, anchor.start_column.unwrap_or(1))
@@ -136,7 +138,7 @@ impl HeronApp {
         let first_row = self.editor_wrap.row_for(start);
         let offset = layouts.partition_point(|(index, _)| *index < first_row);
         let row_top = |index: usize| {
-            viewport.top() + px(EDITOR_TOP_PADDING + index as f32 * EDITOR_LINE_HEIGHT)
+            viewport.top() + px(EDITOR_TOP_PADDING + index as f32 * row_height)
                 - self.editor_scroll_offset
         };
         let top = layouts.get(offset).and_then(|(index, _)| {
@@ -151,7 +153,7 @@ impl HeronApp {
             if self.editor_wrap.row(*index).start >= end {
                 break;
             }
-            let next = row_top(*index) + px(EDITOR_LINE_HEIGHT);
+            let next = row_top(*index) + px(row_height);
             if next <= viewport.bottom() {
                 bottom = Some(next);
             } else {
@@ -168,8 +170,8 @@ fn snap_code_frame_range(
     top: bool,
     rows: &[(usize, u32)],
     total_lines: usize,
-    viewport_top: Pixels,
-    scroll_offset: Pixels,
+    content_top: Pixels,
+    row_height: f32,
     pointer_y: Pixels,
 ) -> Option<CodeFrameRange> {
     if anchor.start == 0 || anchor.end < anchor.start || rows.is_empty() {
@@ -180,18 +182,15 @@ fn snap_code_frame_range(
         return None;
     }
     let pointer_y = if top {
-        pointer_y + px(EDITOR_LINE_HEIGHT * 0.5)
+        pointer_y + px(row_height * 0.5)
     } else {
-        pointer_y - px(EDITOR_LINE_HEIGHT * 0.5)
+        pointer_y - px(row_height * 0.5)
     };
     let target = rows
         .iter()
         .min_by(|(left_row, _), (right_row, _)| {
             let center = |row: usize| {
-                f32::from(viewport_top)
-                    + EDITOR_TOP_PADDING
-                    + (row as f32 + 0.5) * EDITOR_LINE_HEIGHT
-                    - f32::from(scroll_offset)
+                f32::from(content_top) + EDITOR_TOP_PADDING + (row as f32 + 0.5) * row_height
             };
             (center(*left_row) - f32::from(pointer_y))
                 .abs()

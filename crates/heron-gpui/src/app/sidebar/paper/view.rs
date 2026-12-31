@@ -284,8 +284,8 @@ impl HeronApp {
             .h(px(tokens::ROW))
             .pl(px(8. + 8. * chapter.depth.min(3) as f32))
             .pr_2()
-            .text_size(px(tokens::BODY))
-            .line_height(px(19.))
+            .text_size(px(self.nav_font))
+            .line_height(px(20.))
             .text_color(rgb(if current || selected {
                 tokens::ACCENT
             } else {

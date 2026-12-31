@@ -368,9 +368,10 @@ impl HeronApp {
                     .items_center()
                     .text_size(px(tokens::BODY))
                     .cursor_pointer()
-                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .rounded(px(tokens::GRID))
                     .when(menu.selected == Some(selector), |row| {
-                        row.bg(rgb(tokens::ACCENT_SOFT))
+                        row.bg(rgb(tokens::NAV_SELECTED))
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(tokens::ACCENT))
                     })
                     .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))

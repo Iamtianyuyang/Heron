@@ -1,7 +1,6 @@
 use super::*;
 use crate::app::{
-    byte_index_for_column, byte_index_to_column, EDITOR_GUTTER_WIDTH, EDITOR_LINE_HEIGHT,
-    EDITOR_TOP_PADDING,
+    byte_index_for_column, byte_index_to_column, EDITOR_GUTTER_WIDTH, EDITOR_TOP_PADDING,
 };
 
 pub(super) struct NativeLayout {
@@ -36,7 +35,7 @@ impl NativeLayout {
             return None;
         }
         let top = self.viewport.top() + self.scroll.y + px(EDITOR_TOP_PADDING);
-        let height = px(EDITOR_LINE_HEIGHT);
+        let height = px(app.editor_wrap.row_height());
         let index = match input {
             Location::Pin(position) => app.editor_wrap.row_for(position),
             Location::Hit(position) => {

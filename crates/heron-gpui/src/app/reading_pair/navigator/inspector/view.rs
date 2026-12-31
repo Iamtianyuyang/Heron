@@ -64,15 +64,8 @@ fn section() -> gpui::Div {
 fn skeleton() -> gpui::Div {
     section()
         .debug_selector(|| "pair-inspector-loading".into())
-        .child(caption("正在载入原文"))
-        .children([48., 36., 24.].map(|width| {
-            div()
-                .rounded_sm()
-                .h(px(3. * GRID))
-                .w(px(width * GRID))
-                .max_w(relative(1.))
-                .bg(rgb(tokens::BG))
-        }))
+        .child(caption("正在读取原文…"))
+        .children([0.92, 0.78, 0.55].map(crate::app::design::controls::loading_line))
 }
 
 struct Controls<'item> {
@@ -290,12 +283,12 @@ impl HeronApp {
             .text_color(rgb(tokens::TEXT))
             .child(
                 row()
-                    .h(px(12. * GRID))
+                    .h(px(tokens::BAR))
                     .px(px(4. * GRID))
-                    .bg(rgb(tokens::BG))
+                    .bg(rgb(tokens::PANEL))
                     .border_b_1()
                     .border_color(rgba(tokens::BORDER_RGBA))
-                    .child(label("对照详情").text_size(px(tokens::TITLE)).flex_1())
+                    .child(label("对照详情").flex_1())
                     .child(
                         keyboard(button(
                             "收起",

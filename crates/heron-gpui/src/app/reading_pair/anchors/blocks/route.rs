@@ -342,3 +342,37 @@ impl Route {
         builder.build().ok()
     }
 }
+
+impl Route {
+    /// Route a bundle lane: a horizontal-tangent S out of `a`, a 28-wide
+    /// trunk centred on `center`, then a horizontal-tangent S into `b`.
+    pub(super) fn bundled(
+        a: Point<Pixels>,
+        b: Point<Pixels>,
+        center: Point<Pixels>,
+        offset: f32,
+    ) -> Self {
+        let a = canvas(a);
+        let b = canvas(b);
+        let center = canvas(center);
+        let reach = 14.0;
+        let left = CanvasPoint::new(center.x - reach, center.y + offset);
+        let right = CanvasPoint::new(center.x + reach, center.y + offset);
+        let mut parts: Vec<Segment> = Vec::new();
+        parts.push(Segment::cubic(
+            CanvasPoint::new(a.x, a.y),
+            CanvasPoint::new((a.x + left.x) * 0.5, a.y),
+            CanvasPoint::new((a.x + left.x) * 0.5, left.y),
+            left,
+        ));
+        Segment::line(&mut parts, left, right);
+        parts.push(Segment::cubic(
+            right,
+            CanvasPoint::new((right.x + b.x) * 0.5, right.y),
+            CanvasPoint::new((right.x + b.x) * 0.5, b.y),
+            CanvasPoint::new(b.x, b.y),
+        ));
+        Segment::pace(&mut parts);
+        Self(Geometry::Parts(parts.into()))
+    }
+}

@@ -481,30 +481,6 @@ fn spawn_mcp_worker(channel: DesktopChannel, runtime: u64) -> Result<McpWorker, 
 impl HeronApp {
     pub(super) fn render_mcp_access(&self, cx: &mut Context<Self>) -> AnyElement {
         let state = &self.mcp_ui;
-        let header = div()
-            .w_full()
-            .h(px(tokens::ROW))
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .debug_selector(|| "mcp-summary".to_string())
-                    .flex_1()
-                    .min_w(px(0.))
-                    .truncate()
-                    .text_size(px(tokens::BODY))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(rgb(tokens::TEXT))
-                    .child(if state.connected.is_some() {
-                        "连接信息"
-                    } else if state.checked.is_some() {
-                        "核对身份"
-                    } else {
-                        "配对外部 AI"
-                    }),
-            );
         let panel = div()
             .id("mcp-access")
             .debug_selector(|| "mcp-access".to_string())
@@ -512,8 +488,7 @@ impl HeronApp {
             .flex_none()
             .flex()
             .flex_col()
-            .gap_2()
-            .when(state.connected.is_none(), |d| d.child(header));
+            .gap_2();
         let mut body = div()
             .debug_selector(|| "mcp-access-body".to_string())
             .w_full()
@@ -583,9 +558,9 @@ impl HeronApp {
             && !self.mcp_ui.receipt.trim().is_empty()
             && self.mcp_connection_allowed();
         mcp_section("mcp-pairing")
-            .child(ask::heading("2   配对当前会话"))
+            .child(ask::section_title("会话配对"))
             .child(ask::caption(
-                "将配对指令发给 AI，把返回的完整 JSON 粘贴到下方。凭据两分钟内有效。",
+                "将指令发给 AI，粘贴完整 JSON 回复。两分钟内有效。",
             ))
             .child(self.render_mcp_input(McpField::Receipt, "mcp-receipt-input".into(), cx))
             .child(
@@ -627,6 +602,7 @@ impl HeronApp {
         let mut card = mcp_section("mcp-checked")
             .child(
                 div()
+                    .debug_selector(|| "mcp-summary".to_string())
                     .text_size(px(tokens::BODY))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(tokens::TEXT))
@@ -1366,10 +1342,10 @@ impl HeronApp {
             .gap_2()
             .border_b_1()
             .border_color(rgba(tokens::BORDER_RGBA))
-            .bg(rgb(tokens::SIDEBAR))
+            .bg(rgb(tokens::PANEL))
             .child(
                 div()
-                    .text_size(px(tokens::TITLE))
+                    .text_size(px(tokens::BODY))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(tokens::TEXT))
                     .child("问 AI"),
@@ -1384,8 +1360,8 @@ impl HeronApp {
                     .text_color(rgb(status_color))
                     .child(
                         div()
-                            .w(px(8.))
-                            .h(px(8.))
+                            .w(px(6.))
+                            .h(px(6.))
                             .rounded_full()
                             .bg(rgb(status_color)),
                     )

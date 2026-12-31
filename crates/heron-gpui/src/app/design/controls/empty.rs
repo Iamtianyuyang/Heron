@@ -15,7 +15,7 @@ fn message(selector: &'static str, title: &str, detail: Option<&str>) -> Statefu
         .child(
             div()
                 .text_size(px(tokens::BODY))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(rgb(tokens::TEXT))
                 .child(title.to_owned()),
         )

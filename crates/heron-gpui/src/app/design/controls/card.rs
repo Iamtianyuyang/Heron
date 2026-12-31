@@ -149,7 +149,7 @@ impl Element for Lift {
         cx: &mut App,
     ) {
         if self.progress > 0. {
-            let shade = rgba(0x14213D18).opacity(self.progress);
+            let shade = rgba(tokens::BORDER_RGBA).opacity(self.progress);
             window.paint_drop_shadows(
                 *surface,
                 px(tokens::CARD_RADIUS).into(),
@@ -159,7 +159,7 @@ impl Element for Lift {
         self.content.paint(window, cx);
         if self.progress > 0. {
             let bounds = surface.inset(px(tokens::GRID));
-            let glow = rgba(0x699EFF28).opacity(self.progress);
+            let glow = rgba(tokens::HOVER_RGBA).opacity(self.progress);
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
                 window.paint_drop_shadows(
                     Bounds::centered_at(self.position, size(px(48.), px(48.))),

@@ -33,12 +33,7 @@ impl Controls<'_> {
             .gap(px(2. * GRID))
             .child(
                 row()
-                    .child(
-                        caption(page.clone())
-                            .text_color(rgb(tokens::ACCENT))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .flex_1(),
-                    )
+                    .child(caption(page.clone()).flex_1())
                     .child(caption(count)),
             );
         if let Some(region) = details.region {
@@ -73,8 +68,9 @@ impl Controls<'_> {
             let target = Target::new(code, self.app.inspector_route());
             let name = format!("定位源码，{}", target.description(&code.path));
             let endpoint = section()
-                .bg(rgb(tokens::SIDEBAR))
-                .px(px(2. * GRID))
+                .border_t_1()
+                .border_color(rgba(tokens::BORDER_RGBA))
+                .pt(px(2. * GRID))
                 .child(caption("源码"))
                 .child(
                     row()
@@ -83,11 +79,7 @@ impl Controls<'_> {
                                 .flex_1()
                                 .text_ellipsis_middle(),
                         )
-                        .child(
-                            label(target.range)
-                                .text_color(rgb(tokens::ACCENT))
-                                .max_w(relative(0.45)),
-                        ),
+                        .child(caption(target.range).max_w(relative(0.45))),
                 )
                 .when(target.name != target.file, |block| {
                     block.child(caption(target.file.to_owned()).text_ellipsis_middle())

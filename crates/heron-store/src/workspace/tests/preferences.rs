@@ -1,4 +1,5 @@
 use super::*;
+use std::collections::BTreeMap;
 
 mod pairs;
 
@@ -23,7 +24,7 @@ fn populated_v8_adds_empty_source_drafts_without_changing_sidebar_or_history() {
 }
 
 fn verify_preference_migration(previous_version: i32) {
-    assert_eq!(WORKSPACE_SCHEMA_VERSION, 15);
+    assert_eq!(WORKSPACE_SCHEMA_VERSION, 16);
     let (temp, root) = setup_project();
     let path = temp.path().join("data/heron.db");
     let database = Database::open(&path).unwrap();
@@ -262,4 +263,69 @@ fn only_registered_projects_can_save_recognized_modes() {
     assert!(database
         .save_reading_preferences(&key, preferences)
         .is_err());
+}
+
+#[test]
+fn v15_upgrade_keeps_the_registry_and_stores_wire_layouts() {
+    let (temp, root) = setup_project();
+    let path = temp.path().join("data/heron.db");
+    let database = Database::open(&path).unwrap();
+    let key = database.ensure_project(&root).unwrap().project_key;
+    let state = database.initialize_registry(&key, &sample_file()).unwrap();
+    database
+        .connect()
+        .unwrap()
+        .execute_batch("DROP TABLE workspace_wire_layouts; PRAGMA user_version = 15;")
+        .unwrap();
+    drop(database);
+
+    let database = Database::open(&path).unwrap();
+    let version: i32 = database
+        .connect()
+        .unwrap()
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(version, WORKSPACE_SCHEMA_VERSION);
+    assert!(database.wire_layouts(&key).unwrap().is_empty());
+    assert_eq!(
+        database.load_registry(&key).unwrap().file,
+        canonical(sample_file())
+    );
+    assert_eq!(
+        database
+            .load_registry(&key)
+            .unwrap()
+            .state
+            .registry_revision,
+        state.registry_revision
+    );
+
+    let wire = |source: &str| ("papers/ddpm.pdf".to_string(), source.to_string());
+    let layouts = BTreeMap::from([
+        (wire("src/train.py"), Some("{\"dense\":true}".to_string())),
+        (
+            wire("theory/ddpm.md"),
+            Some("{\"dense\":false}".to_string()),
+        ),
+    ]);
+    database
+        .save_reading_choices_with_layouts(&key, ReadingPreferences::default(), &[], &layouts)
+        .unwrap();
+    let mut saved = database.wire_layouts(&key).unwrap();
+    assert_eq!(saved.len(), 2);
+    assert_eq!(
+        saved.remove(&wire("src/train.py")),
+        Some("{\"dense\":true}".to_string())
+    );
+
+    let delete = BTreeMap::from([(wire("src/train.py"), None)]);
+    database
+        .save_reading_choices_with_layouts(&key, ReadingPreferences::default(), &[], &delete)
+        .unwrap();
+    let remaining = database.wire_layouts(&key).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(
+        remaining.get(&wire("theory/ddpm.md")),
+        Some(&"{\"dense\":false}".to_string())
+    );
 }

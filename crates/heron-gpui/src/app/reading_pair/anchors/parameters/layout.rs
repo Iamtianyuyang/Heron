@@ -10,15 +10,16 @@ pub(super) fn gutter(
     viewport: Rect,
     space: Pixels,
     width: Pixels,
+    height: f32,
     clear: impl Fn(Rect) -> bool,
 ) -> Option<Rect> {
     if width + px(5.) > space || word.size.height < px(16.) {
         return None;
     }
     let x = viewport.left() + ((space - width) * 0.5).min(px(4.));
-    let top = word.top() + (word.size.height.min(px(EDITOR_LINE_HEIGHT)) - px(16.)) * 0.5;
-    for i in 0..=(word.size.height / px(EDITOR_LINE_HEIGHT)) as usize {
-        let y = top + px(i as f32 * EDITOR_LINE_HEIGHT);
+    let top = word.top() + (word.size.height.min(px(height)) - px(16.)) * 0.5;
+    for i in 0..=(word.size.height / px(height)) as usize {
+        let y = top + px(i as f32 * height);
         let rect = Bounds::new(point(x, y), size(width, px(16.)));
         if rect.bottom() > word.bottom() {
             break;
@@ -37,9 +38,10 @@ pub(super) fn above_token(
     word: Rect,
     view: Rect,
     width: Pixels,
+    height: f32,
     clear: impl Fn(Rect) -> bool,
 ) -> Option<Rect> {
-    if word.size.height < px(16.) || word.size.height > px(EDITOR_LINE_HEIGHT) {
+    if word.size.height < px(16.) || word.size.height > px(height) {
         return None;
     }
     let chip = Bounds::new(
@@ -169,6 +171,7 @@ impl HeronApp {
         occupied: &mut Vec<Rect>,
     ) -> Rect {
         let viewport = self.editor_scroll.bounds();
+        let height = self.editor_wrap.row_height();
         let origin = viewport.left() + px(EDITOR_GUTTER_WIDTH);
         for (index, layout) in &self.editor_visible_layouts {
             let text = layout.text.as_ref();
@@ -178,14 +181,11 @@ impl HeronApp {
                 continue;
             }
             let start = origin + self.editor_wrap.row(*index).indent;
-            let top = viewport.top() + px(EDITOR_TOP_PADDING + *index as f32 * EDITOR_LINE_HEIGHT)
+            let top = viewport.top() + px(EDITOR_TOP_PADDING + *index as f32 * height)
                 - self.editor_scroll_offset;
             occupied.push(Bounds::from_corners(
                 point(start + layout.x_for_index(first), top + px(1.)),
-                point(
-                    start + layout.x_for_index(last),
-                    top + px(EDITOR_LINE_HEIGHT - 1.),
-                ),
+                point(start + layout.x_for_index(last), top + px(height - 1.)),
             ));
         }
         Bounds::from_corners(

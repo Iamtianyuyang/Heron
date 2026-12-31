@@ -82,11 +82,7 @@ impl HeronApp {
         } else {
             None
         };
-        let note = note.or_else(|| {
-            excerpt
-                .as_ref()
-                .map(|text| ("原文摘录 · 纯文本", &region.id, text))
-        });
+        let note = note.or_else(|| excerpt.as_ref().map(|text| ("原文摘录", &region.id, text)));
         let mut panel = div()
             .w_full()
             .flex_none()
@@ -151,13 +147,12 @@ impl HeronApp {
                     .child(
                         div()
                             .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(px(6.))
                             .mb(px(4.))
                             .text_size(px(tokens::CAPTION))
                             .text_color(rgb(MUTED))
-                            .child(Icon::Note.draw(14., MUTED))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.))
                             .child(kind),
                     )
                     .child(
@@ -212,15 +207,22 @@ impl HeronApp {
         );
         let color = if selected { ACCENT } else { MUTED };
         let symbol_id = format!("relation-{}-symbol", link.id);
+        let range_id = format!("relation-{}-range", link.id);
         let button = entry(
             identity,
             format!("relation-{}", link.id),
             tip,
-            selected,
+            if selected {
+                Emphasis::Secondary
+            } else {
+                Emphasis::None
+            },
             focused,
         )
+        .text_size(px(self.nav_font))
         .h(px(state.link_height() - 2.))
-        .px(px(tokens::GRID))
+        .pl(px(tokens::GRID * 2.))
+        .pr(px(tokens::GRID))
         .on_click(
             cx.listener(move |app, _, window, cx| app.activate_relation(cursor, false, window, cx)),
         )
@@ -239,7 +241,6 @@ impl HeronApp {
                         .gap(px(6.))
                         .w_full()
                         .min_w(px(0.))
-                        .child(Icon::Code.draw(16., color))
                         .child(
                             div()
                                 .flex_1()
@@ -252,28 +253,35 @@ impl HeronApp {
                                     FontWeight::MEDIUM
                                 })
                                 .child(basename.to_owned()),
+                        )
+                        .child(
+                            div()
+                                .flex_none()
+                                .font_family(code_font())
+                                .text_size(px(self.nav_font))
+                                .text_color(rgb(color))
+                                .debug_selector(move || range_id.clone())
+                                .child(range),
                         ),
                 )
                 .child(
                     div()
                         .flex()
-                        .gap(px(4.))
                         .w_full()
                         .min_w(px(0.))
                         .items_center()
                         .text_color(rgb(MUTED))
                         .font_family(code_font())
-                        .text_size(px(tokens::CAPTION))
+                        .text_size(px(self.nav_font))
                         .child(
                             div()
-                                .flex_1()
+                                .w_full()
                                 .min_w(px(0.))
                                 .debug_selector(move || symbol_id.clone())
                                 .truncate()
                                 .text_ellipsis_middle()
                                 .child(symbol.to_owned()),
-                        )
-                        .child(div().flex_none().text_color(rgb(color)).child(range)),
+                        ),
                 ),
         );
         Some(

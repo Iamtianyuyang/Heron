@@ -56,7 +56,7 @@ impl HeronApp {
 }
 
 impl Component {
-    pub(in crate::app) fn view(&self, cx: &mut Context<HeronApp>) -> AnyElement {
+    pub(in crate::app) fn view(&self, font_size: f32, cx: &mut Context<HeronApp>) -> AnyElement {
         let menu_state = self.state.clone();
         let paste_state = self.state.clone();
         let app = cx.weak_entity();
@@ -65,8 +65,8 @@ impl Component {
             .appearance(false)
             .bordered(false)
             .font_family(code_font())
-            .text_size(px(crate::app::design::tokens::CODE))
-            .line_height(px(EDITOR_LINE_HEIGHT))
+            .text_size(px(font_size))
+            .line_height(px(crate::app::design::tokens::source_leading(font_size)))
             .h(relative(1.))
             .context_menu(move |menu, _, cx| {
                 let menu = menu

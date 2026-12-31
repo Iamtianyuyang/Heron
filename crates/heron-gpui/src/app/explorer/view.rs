@@ -243,8 +243,9 @@ impl HeronApp {
             } else {
                 tokens::SIDEBAR
             }))
-            .when(selected || current, |line| {
-                line.bg(rgb(tokens::ACCENT_SOFT))
+            .when(selected, |line| line.bg(rgb(tokens::NAV_SELECTED)))
+            .when(current && !selected, |line| {
+                line.bg(rgba(tokens::HOVER_RGBA))
             })
             .when(self.tree.selectable(row), |line| {
                 line.cursor_pointer()
@@ -316,15 +317,32 @@ impl HeronApp {
                 )
                 .child(icons::render(entry, expanded));
         }
+        // A 16 DIP line box clips the descender of a 14 DIP name, which removes
+        // the underscores from filenames such as `flash_attn_interface.py`.
+        // Give the text a line box tall enough for its glyphs; keep the two-line
+        // row at a total of 32 DIP so rows do not change height.
+        let two_line = variant.is_some();
+        let name_line = if !two_line {
+            20.
+        } else if self.nav_font >= 14. {
+            18.
+        } else {
+            16.
+        };
+        let variant_line = if self.nav_font >= 14. { 14. } else { 16. };
         let name = div()
-            .truncate()
+            .whitespace_nowrap()
+            .min_w(px(0.))
+            .overflow_hidden()
             .text_ellipsis_middle()
-            .text_size(px(tokens::BODY))
-            .text_color(rgb(if current || selected {
-                tokens::ACCENT
+            .line_height(px(name_line))
+            .text_size(px(self.nav_font))
+            .font_weight(if current {
+                gpui::FontWeight::SEMIBOLD
             } else {
-                color
-            }))
+                gpui::FontWeight::NORMAL
+            })
+            .text_color(rgb(if current { tokens::TEXT } else { color }))
             .child(label);
         line.child(
             div()
@@ -333,13 +351,16 @@ impl HeronApp {
                 .min_w(px(0.))
                 .flex()
                 .flex_col()
-                .line_height(px(16.))
+                .line_height(px(name_line))
                 .child(name)
                 .when_some(variant, |column, text| {
                     column.child(
                         div()
-                            .truncate()
+                            .whitespace_nowrap()
+                            .min_w(px(0.))
+                            .overflow_hidden()
                             .text_ellipsis_middle()
+                            .line_height(px(variant_line))
                             .text_size(px(tokens::CAPTION))
                             .text_color(rgb(tokens::MUTED))
                             .child(text),

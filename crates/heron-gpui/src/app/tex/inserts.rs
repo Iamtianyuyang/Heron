@@ -165,6 +165,8 @@ impl HeronApp {
         self.tex.actual_size.remove("");
         let field = Field::new(original.clone(), false, w, cx);
         field.focus(w, cx);
+        self.tool_effects.cut =
+            (id.is_none() && self.tex.cutting && !cx.reduce_motion()).then(std::time::Instant::now);
         self.tex.cutting = false;
         self.tex.reveal = Some(id.clone().unwrap_or_default());
         self.tex.insert = Some(Insert {
@@ -237,9 +239,9 @@ impl HeronApp {
         let font = style.font;
         let visible = style.visible;
         let folded = !editing && self.tex.folded.contains(&id);
-        let reading = !editing && !folded && *mode == Mode::Rendered;
+        let reading = !editing && !folded;
         let compact = reading && self.tex.show_tools.as_ref() != Some(&id);
-        let margin_tools = compact && targets.is_empty();
+        let margin_tools = compact && *mode == Mode::Rendered && targets.is_empty();
         if margin_tools {
             style.available -= px(40.);
         }
@@ -318,20 +320,21 @@ impl HeronApp {
                 ))
             }
         }
-        if !editing && !compact {
+        if !editing && (!compact || *mode != Mode::Rendered) {
             let target = hit.clone();
+            header = header.child(insert_option_tool(
+                format!("tex-edit-{id}"),
+                "编辑",
+                "编辑插入内容",
+                compact,
+                cx,
+                move |a, w, cx| a.begin_insert(target.anchor.clone(), Some(target.clone()), w, cx),
+            ));
+        }
+        if !editing && !compact {
             let key = id.clone();
             let fold = id.clone();
             header = header
-                .child(tool(
-                    format!("tex-edit-{id}"),
-                    "编辑",
-                    false,
-                    cx,
-                    move |a, w, cx| {
-                        a.begin_insert(target.anchor.clone(), Some(target.clone()), w, cx)
-                    },
-                ))
                 .child(tool(
                     format!("tex-move-{id}"),
                     "移动",
@@ -359,11 +362,25 @@ impl HeronApp {
                 ))
         }
         if reading {
+            // A saved insert reads quietly: the card body stays untouched and
+            // only the way back into editing plus one entry sits on the header.
             let key = id.clone();
-            header = header.child(tool(
+            let label = if !compact {
+                "完成"
+            } else if *mode == Mode::Rendered {
+                "···"
+            } else {
+                "更多"
+            };
+            header = header.child(insert_option_tool(
                 format!("tex-options-{id}"),
-                if compact { "···" } else { "完成" },
-                false,
+                label,
+                if compact {
+                    "插入内容的更多操作"
+                } else {
+                    "收起插入操作"
+                },
+                compact,
                 cx,
                 move |a, _, cx| {
                     a.tex.show_tools = compact.then(|| key.clone());
@@ -379,9 +396,14 @@ impl HeronApp {
             .flex_col()
             .px(px(14.))
             .py(px(6.))
-            .gap(px(4.))
+            .gap(px(tokens::GRID))
             .bg(rgb(PANEL))
             .when(!compact, |b| b.border_y_1().border_color(rgb(tokens::LINE)))
+            // The compact source toolbar gains its 1px rules when it expands;
+            // reserving invisible edges keeps the paper from shifting a pixel.
+            .when(compact && *mode != Mode::Rendered, |b| {
+                b.border_y_1().border_color(rgb(PANEL))
+            })
             .text_size(px(tokens::CAPTION))
             .when(margin_tools, |b| b.min_h(px(38.)).px(px(34.)))
             .child(if margin_tools {
@@ -397,7 +419,7 @@ impl HeronApp {
                 if let Some(d) = self.tex.insert.as_ref().filter(|_| editing) {
                     let width =
                         (f32::from(style.available - visible.left - visible.right) - 20.).max(1.);
-                    let line = (font * 1.5).ceil();
+                    let line = tokens::paper_leading(font);
                     let rows = text
                         .lines()
                         .map(|s| {
@@ -417,7 +439,7 @@ impl HeronApp {
                             .debug_selector(|| "tex-source-editor".into())
                             .h(px((rows * line + 26.).clamp(74., 320.)))
                             .bg(rgb(tokens::CODE_RAIL))
-                            .rounded(px(3.))
+                            .rounded(px(tokens::GRID))
                             .overflow_hidden()
                             .child(d.field.view("插入 LaTeX", font, line)),
                     )
@@ -428,7 +450,7 @@ impl HeronApp {
                             .debug_selector(|| "tex-source-text".into())
                             .font_family(code_font())
                             .text_size(px(font))
-                            .line_height(px(font * 1.5))
+                            .line_height(px(tokens::paper_leading(font)))
                             .child(text.clone()),
                     )
                 }
@@ -518,6 +540,33 @@ impl HeronApp {
                 .size_full(),
             )
         }
+        if editing && hit.id.is_empty() && self.tool_effects.cut.is_some() {
+            let start = self.tool_effects.cut;
+            let skin = self.tool_library[0].pack.clone();
+            card = card.child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, cx| {
+                        let p = crate::app::tool_motion::progress(start, 420., window, cx);
+                        if p < 1. {
+                            crate::app::tool_motion::scissors(
+                                window,
+                                point(
+                                    bounds.left()
+                                        + px(28.)
+                                        + (bounds.size.width - px(56.)).max(px(0.)) * 0.60 * p,
+                                    bounds.top() + px(11.),
+                                ),
+                                p,
+                                skin.as_ref(),
+                            );
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            );
+        }
         card.into_any_element()
     }
     fn paper_slice(
@@ -546,17 +595,49 @@ impl HeronApp {
             if area.bottom <= start || area.top >= end {
                 continue;
             }
+            let all = self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.stroke_mode() == heron_app::StrokeMode::All);
             let targets = self
-                .page_links()
-                .filter(|(_, l, _)| l.region_id.as_deref() == Some(key))
-                .filter_map(|(_, l, _)| {
+                .page_wire_links()
+                .filter(|(_, _, l, _)| l.region_id.as_deref() == Some(key))
+                .filter(|(_, _, l, _)| self.ordinary_page_wire(&l.id))
+                .filter_map(|((region, index), _, l, _)| {
+                    let hit = heron_app::session::associations::Hit::at(
+                        self.session.as_ref()?,
+                        region,
+                        index,
+                    );
+                    if self
+                        .reading_pair
+                        .as_ref()
+                        .is_some_and(|p| p.path != l.code.path)
+                    {
+                        // Off-file links only name their destination; the empty
+                        // hash keeps this Target from claiming a code match.
+                        return all.then(|| {
+                            (
+                                Target {
+                                    path: l.code.path.clone(),
+                                    hash: String::new(),
+                                    first: l.code.start.saturating_sub(1) as usize,
+                                    last: l.code.end.saturating_sub(1) as usize,
+                                },
+                                hit,
+                            )
+                        });
+                    }
                     let (first, last) = self.verified_source_lines(l)?;
-                    Some(Target {
-                        path: l.code.path.clone(),
-                        hash: self.editor.as_ref()?.file_hash().to_owned(),
-                        first: first.saturating_sub(1) as usize,
-                        last: last.saturating_sub(1) as usize,
-                    })
+                    Some((
+                        Target {
+                            path: l.code.path.clone(),
+                            hash: self.editor.as_ref()?.file_hash().to_owned(),
+                            first: first.saturating_sub(1) as usize,
+                            last: last.saturating_sub(1) as usize,
+                        },
+                        hit,
+                    ))
                 })
                 .collect();
             let key = key.to_owned();
@@ -570,7 +651,7 @@ impl HeronApp {
                     .border_1()
                     .border_color(rgb(color))
                     .bg(rgba((color << 8) | 0x12))
-                    .child(self.tex_port(targets, color, cx))
+                    .child(self.tex_page_ports(targets, color, cx))
                     .when(!self.tex.cutting, |b| {
                         b.cursor_pointer().on_mouse_down(
                             MouseButton::Left,
@@ -627,14 +708,35 @@ impl HeronApp {
                     }),
                 );
             if let Some(y) = self.tex.guide.filter(|y| *y >= start && *y <= end) {
+                // A quiet preview rule only: the cutting animation stays at the
+                // real cut, so hovering never shows a second pair of scissors.
+                let ink = rgba((ACCENT << 8) | 0x59);
                 slice = slice.child(
                     div()
                         .absolute()
                         .left(px(0.))
                         .top(relative((y - start) as f32 / span))
                         .w_full()
-                        .h(px(2.))
-                        .bg(rgb(ACCENT)),
+                        .h(px(1.))
+                        .bg(ink)
+                        .child(
+                            div()
+                                .absolute()
+                                .left(px(0.))
+                                .top(px(-2.))
+                                .w(px(1.))
+                                .h(px(5.))
+                                .bg(ink),
+                        )
+                        .child(
+                            div()
+                                .absolute()
+                                .right(px(0.))
+                                .top(px(-2.))
+                                .w(px(1.))
+                                .h(px(5.))
+                                .bg(ink),
+                        ),
                 )
             }
         }
@@ -768,7 +870,7 @@ impl HeronApp {
                 .unwrap_or((10. / info.height, 0.825));
             let style = super::formula::PaperType {
                 visible,
-                font: (em * page_width / aspect).max(6.),
+                font: tokens::paper_font(em, page_width / aspect),
                 measure: page_width * (2. * right - 1.),
                 // Card padding and a small rounding allowance at fractional DPI.
                 available: px((page_width - 32.).max(100.)),

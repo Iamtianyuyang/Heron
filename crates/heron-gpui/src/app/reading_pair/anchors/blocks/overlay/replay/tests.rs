@@ -134,9 +134,15 @@ fn keeps_runs_separate_and_rejects_interaction_omissions_and_overflow() {
     overlay.wires[41].stroke = Stroke::Omitted;
     assert_eq!(overlay.faint_run(), None);
     overlay.wires[41].stroke = Stroke::Faint;
-    overlay.preview_strokes = true;
-    assert_eq!(overlay.faint_run(), None);
-    overlay.preview_strokes = false;
+    // 悬停中的线由实时绘制提亮，缓存层必须绕开它，且不得整段放弃缓存。
+    let hovered = overlay.wires[40].code;
+    assert_eq!(overlay.wires[42].code, hovered);
+    assert_ne!(overlay.wires[43].code, hovered);
+    assert_eq!(overlay.faint_run_excluding(Some(hovered)), Some(43..99));
+    assert_eq!(
+        overlay.faint_run_excluding(Some(overlay.wires[40].paper)),
+        Some(41..99)
+    );
     overlay.passive_ports = false;
     assert_eq!(overlay.faint_run(), None);
     overlay.passive_ports = true;

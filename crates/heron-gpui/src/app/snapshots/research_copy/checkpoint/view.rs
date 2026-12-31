@@ -92,7 +92,7 @@ impl HeronApp {
             .h(px(364.))
             .p_4()
             .gap_3()
-            .rounded(px(tokens::CARD_RADIUS))
+            .rounded(px(tokens::CONTROL_RADIUS))
             .border_1()
             .border_color(rgba(tokens::BORDER_RGBA))
             .bg(rgb(tokens::PANEL))
@@ -103,12 +103,10 @@ impl HeronApp {
                 div()
                     .text_size(px(tokens::TITLE))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .h(px(tokens::BAR))
+                    .h(px(tokens::ROW))
                     .flex_none()
                     .flex()
                     .items_center()
-                    .border_b_1()
-                    .border_color(rgba(tokens::BORDER_RGBA))
                     .child("保存研究断点"),
             )
             .child(

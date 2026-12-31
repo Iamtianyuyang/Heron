@@ -20,6 +20,9 @@ pub(super) struct Split {
     inspector_focus: FocusHandle,
     press: Option<Press>,
     pub(super) paper_width: Pixels,
+    pub(super) wire_gap: Pixels,
+    /// Manual connection-strip width for this session; `None` keeps it automatic.
+    pub(super) gap_width: Option<Pixels>,
     fallback: Option<CollapsedPane>,
     pub(super) compact: bool,
     pub(super) drawer: bool,
@@ -35,6 +38,8 @@ impl Split {
             inspector_focus: cx.focus_handle(),
             press: None,
             paper_width: px(0.),
+            wire_gap: px(0.),
+            gap_width: None,
             fallback: None,
             compact: false,
             drawer: false,
@@ -98,6 +103,9 @@ impl HeronApp {
         {
             cx.notify();
             return;
+        }
+        if self.mcp_ui.open && layout::shared_aux(window.viewport_size().width) {
+            self.toggle_mcp_dock(cx);
         }
         let Some(pair) = self.reading_pair.as_mut() else {
             return;

@@ -80,6 +80,29 @@ fn port_radius_stroke_weight_and_dot_hit_are_consistent() {
     assert_eq!(ports::port_dot_at(&ports_list, at(200., 60.)), None);
 }
 
+#[test]
+fn wire_ink_is_opaque_lighter_when_resting_and_faint_in_review() {
+    let ink = super::super::overlay::wire_ink;
+    let tone = crate::app::design::tokens::MUTED;
+    let active = ink(tone, true, false);
+    let resting = ink(tone, false, false);
+    assert_eq!(active.a, 1., "active wires paint fully opaque");
+    assert_eq!(resting.a, 1., "resting wires paint fully opaque");
+    assert!(
+        resting.l > active.l,
+        "resting {} stays lighter than active {}",
+        resting.l,
+        active.l
+    );
+    for review in [ink(tone, true, true), ink(tone, false, true)] {
+        assert!(
+            (review.a - 0.32).abs() < 0.001,
+            "review wire alpha {} should stay near 0.32",
+            review.a
+        );
+    }
+}
+
 #[gpui::test]
 fn auto_port_drag_promotes_binds_and_moves_as_one_undoable_change(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);

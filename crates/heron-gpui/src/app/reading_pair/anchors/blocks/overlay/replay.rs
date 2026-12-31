@@ -28,7 +28,11 @@ impl Render for WireLayer {
             |_, _, _| (),
             move |_, _, window, _| {
                 for stroke in strokes.iter() {
-                    window.paint_path(stroke.path.clone(), rgb(stroke.color));
+                    // 与 paint_wires 的非缓存淡线同一墨色：不提亮，只压到淡层不透明度。
+                    window.paint_path(
+                        stroke.path.clone(),
+                        wire_ink(stroke.color, false, false).opacity(density::FAINT_OPACITY),
+                    );
                 }
                 #[cfg(any(test, debug_assertions))]
                 paints.set(strokes.len());
@@ -72,12 +76,17 @@ impl WireLayer {
 }
 
 impl Overlay {
+    #[cfg(test)]
     fn faint_run(&self) -> Option<Range<usize>> {
-        if self.review.is_some()
-            || !self.passive_ports
-            || self.preview_strokes
-            || self.wires.len() > paths::MAX_PATHS
-        {
+        self.faint_run_excluding(None)
+    }
+
+    /// 悬停端口所在的线必须由实时绘制处理，缓存层不得覆盖悬停提亮。
+    fn faint_run_excluding(&self, hovered: Option<usize>) -> Option<Range<usize>> {
+        if !self.bundle_routes.is_empty() {
+            return None;
+        }
+        if self.review.is_some() || !self.passive_ports || self.wires.len() > paths::MAX_PATHS {
             return None;
         }
         let mut best = 0..0;
@@ -86,7 +95,8 @@ impl Overlay {
             if wire.stroke == Stroke::Omitted {
                 return None;
             }
-            if wire.stroke != Stroke::Faint || wire.active {
+            let hovered_here = hovered == Some(wire.paper) || hovered == Some(wire.code);
+            if wire.stroke != Stroke::Faint || wire.active || hovered_here {
                 start = index + 1;
             } else if index + 1 - start > best.len() {
                 best = start..index + 1;
@@ -99,7 +109,7 @@ impl Overlay {
         let wire = &self.wires[index];
         let paper = &self.ports[wire.paper];
         (
-            Curve::routed(self.route(wire), stroke_width(wire.active)),
+            Curve::routed(self.route(wire), density::FAINT_WIDTH),
             paper.color,
         )
     }
@@ -141,7 +151,11 @@ impl Overlay {
         let Some(paths) = app.frame_wire_paths() else {
             return;
         };
-        let Some(range) = self.faint_run().filter(|_| app.wire_drag().is_none()) else {
+        let hovered = self.hovered_port(window);
+        let Some(range) = self
+            .faint_run_excluding(hovered)
+            .filter(|_| app.wire_drag().is_none())
+        else {
             paths.borrow_mut().layer = None;
             return;
         };

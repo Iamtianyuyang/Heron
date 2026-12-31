@@ -120,6 +120,7 @@ pub fn open_project(root: &Path, data_dir: &Path) -> Result<ProjectSession, AppE
         database.load_annotations(&initial.project_key, registry.state.registry_revision)?;
     let preferences = database.reading_preferences(&initial.project_key)?;
     let pairs = database.reading_pairs(&initial.project_key)?;
+    let layouts = database.wire_layouts(&initial.project_key)?;
     let state = registry.state.clone();
     let generation = NEXT_GENERATION.fetch_add(1, Ordering::SeqCst);
     Ok(ProjectSession {
@@ -136,7 +137,7 @@ pub fn open_project(root: &Path, data_dir: &Path) -> Result<ProjectSession, AppE
         margin_positions,
         stickies,
         annotations,
-        preferences: preferences::Preferences::new(preferences, pairs),
+        preferences: preferences::Preferences::new(preferences, pairs, layouts),
         reading: reading_position::Queue::default(),
         warnings,
         skipped_records,

@@ -233,7 +233,7 @@ impl HeronApp {
         }
         let (bounds, vertical) = placement(&menu, viewport);
         let entity = cx.entity();
-        let mut panel = tokens::overlay()
+        let mut panel = tokens::surface()
             .id("desk-inline-actions")
             .debug_selector(|| "desk-inline-actions".into())
             .absolute()
@@ -319,7 +319,7 @@ impl HeronApp {
                 })
                 .aria_label(label)
                 .whitespace_nowrap()
-                .text_color(rgb(tokens::TEXT))
+                .text_color(rgb(tokens::MUTED))
                 .rounded(px(GRID))
                 .w(button_width(item))
                 .when(vertical, |row| {

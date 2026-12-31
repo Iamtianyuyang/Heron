@@ -345,12 +345,12 @@ impl HeronApp {
                 div()
                     .flex_none()
                     .h(px(tokens::BAR))
-                    .px(px(tokens::SECTION_GAP))
+                    .px(px(2. * tokens::GRID))
                     .flex()
                     .items_center()
-                    .text_size(px(tokens::TITLE))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(rgb(tokens::TEXT))
+                    .text_size(px(tokens::CAPTION))
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(rgb(tokens::MUTED))
                     .child(if menu.items.iter().any(|item| item.action.is_some()) {
                         "可用操作"
                     } else {
@@ -400,10 +400,10 @@ impl HeronApp {
                     .h(item_height)
                     .flex_none()
                     .w_full()
-                    .px(px(tokens::GRID))
+                    .px(px(2. * tokens::GRID))
                     .flex()
                     .items_center()
-                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .rounded(px(tokens::GRID))
                     .text_size(px(tokens::BODY))
                     .text_color(rgb(if !enabled {
                         tokens::DISABLED
@@ -424,7 +424,8 @@ impl HeronApp {
                         .inset()])
                     })
                     .when(selected && enabled, |row| {
-                        row.bg(rgb(tokens::ACCENT_SOFT))
+                        row.bg(rgb(tokens::NAV_SELECTED))
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(if item.dangerous {
                                 tokens::DANGER
                             } else {
@@ -435,7 +436,7 @@ impl HeronApp {
                     .when(enabled, |row| {
                         row.cursor_pointer()
                             .when(!selected, |row| {
-                                row.hover(|style| style.bg(rgb(tokens::BG)))
+                                row.hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
                             })
                             .on_mouse_move(cx.listener(move |app, _, window, cx| {
                                 let focus = app

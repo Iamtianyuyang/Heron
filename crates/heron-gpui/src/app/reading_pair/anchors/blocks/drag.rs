@@ -282,6 +282,9 @@ impl Overlay {
 
     pub(super) fn capture(self, entity: Entity<HeronApp>, window: &mut Window) {
         let overlay = std::rc::Rc::new(self);
+        if overlay.bundling {
+            overlay.capture_bundles(entity.clone(), window);
+        }
         let scrolling = entity.clone();
         window.on_mouse_event(move |_: &gpui::ScrollEvent, phase, _window, cx| {
             let resizing = scrolling.read(cx).code_resizing();

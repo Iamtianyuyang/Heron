@@ -5,6 +5,9 @@ pub(in crate::app::reading_pair::anchors) use ports::{FrameKey, PortKey};
 pub(in crate::app::reading_pair::anchors) use route::Route;
 
 mod actions;
+mod bundle;
+mod bundle_geometry;
+mod bundle_input;
 mod code_resize;
 mod commands;
 mod commit;
@@ -66,8 +69,43 @@ impl HeronApp {
     }
 }
 
+impl HeronApp {
+    /// Load the persisted bundle layout for the current paper/source pair.
+    pub(in crate::app::reading_pair) fn restore_wire_layout(&mut self) {
+        let (Some(session), Some(document), Some(pair)) = (
+            self.session.as_ref(),
+            self.document.as_ref(),
+            self.reading_pair.as_mut(),
+        ) else {
+            return;
+        };
+        if let Some(raw) = session.wire_layout(&document.path, &pair.path) {
+            pair.anchors.blocks.bundle.load_layout(raw);
+        }
+    }
+
+    /// Persist the current bundle layout; the session dedups unchanged state.
+    pub(in crate::app::reading_pair) fn persist_wire_layout(&mut self, cx: &mut Context<Self>) {
+        let (Some(session), Some(document), Some(pair)) = (
+            self.session.as_mut(),
+            self.document.as_ref(),
+            self.reading_pair.as_ref(),
+        ) else {
+            return;
+        };
+        let request = session.request_wire_layout(
+            &document.path,
+            &pair.path,
+            pair.anchors.blocks.bundle.encode_layout(),
+        );
+        self.dispatch_preference(request, cx);
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Blocks {
+    bundle: bundle::State,
+    bundle_input: bundle_input::Input,
     /// 最近一帧每条线的绘制几何。测试用它找点击点；S3b 的断线回缩要拿它当
     /// 「线离场前长什么样」的快照——线一删就没有别的来源了。
     painted_routes: RefCell<HashMap<String, Route>>,

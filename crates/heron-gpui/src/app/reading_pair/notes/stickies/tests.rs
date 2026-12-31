@@ -4,6 +4,7 @@ use crate::app::tests::{click, pump_visual_until, setup_pdf_project};
 use gpui::{Modifiers, TestAppContext, VisualTestContext};
 
 mod bounce;
+mod cards;
 mod context;
 
 fn source_point(view: &mut VisualTestContext) -> Point<Pixels> {

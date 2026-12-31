@@ -40,12 +40,14 @@ fn code_markers_respect_long_line_numbers_and_occupied_ports() {
         size(px(46.), px(EDITOR_LINE_HEIGHT * 3.)),
     );
     let port = Bounds::new(point(px(601.), word.top()), size(px(18.), px(16.)));
-    let marker =
-        layout::gutter(word, view, px(22.), px(16.), |hit| !hit.intersects(&port)).unwrap();
+    let marker = layout::gutter(word, view, px(22.), px(16.), EDITOR_LINE_HEIGHT, |hit| {
+        !hit.intersects(&port)
+    })
+    .unwrap();
     assert!(marker.top() >= word.top() + px(EDITOR_LINE_HEIGHT));
     assert!(marker.right() < view.left() + px(22.));
-    assert!(layout::gutter(word, view, px(19.), px(16.), |_| true).is_none());
-    assert!(layout::gutter(word, view, px(22.), px(16.), |_| false).is_none());
+    assert!(layout::gutter(word, view, px(19.), px(16.), EDITOR_LINE_HEIGHT, |_| true).is_none());
+    assert!(layout::gutter(word, view, px(22.), px(16.), EDITOR_LINE_HEIGHT, |_| false).is_none());
 }
 
 #[test]

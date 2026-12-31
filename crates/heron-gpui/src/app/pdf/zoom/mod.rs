@@ -161,7 +161,7 @@ impl HeronApp {
                             .justify_center()
                             .font_features(self.numerals.features())
                             .child(Self::pdf_loading(format!(
-                                "正在后台渲染第 {} 页…",
+                                "正在渲染第 {} 页…",
                                 pdf.current_page + 1
                             )))
                     })

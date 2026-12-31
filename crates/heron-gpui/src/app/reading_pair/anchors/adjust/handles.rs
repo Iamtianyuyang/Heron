@@ -204,7 +204,14 @@ impl Control {
     fn paint(self, window: &mut Window, now: Instant, reduced: bool) {
         window.set_cursor_style(self.handle.cursor(false), &self.hitbox);
         if self.bounds.size.height <= px(3.) {
-            window.paint_quad(fill(self.bounds, rgb(self.color)).corner_radii(px(1.)));
+            // 静止的发丝边保留色相，只降不透明度，不抢选中框。
+            let idle = self.pressed.is_none() && !self.hitbox.is_hovered(window) && !self.hover;
+            let ink = if idle {
+                rgba((self.color << 8) | 0x98)
+            } else {
+                rgb(self.color)
+            };
+            window.paint_quad(fill(self.bounds, ink).corner_radii(px(1.)));
             return;
         }
         let grip = self.handle == Handle::Move;
@@ -225,6 +232,13 @@ impl Control {
             // 悬停出来的把手：描边用 hover 色，不上选中色、不抢当前选中项。
             border = rgb(ACCENT);
             ink = rgb(MUTED);
+        } else if grip {
+            // 静止的移动把手：中性灰，不借用选中色。
+            ink = rgb(MUTED);
+            border = rgba(tokens::BORDER_RGBA);
+        } else {
+            // 静止的角/边描边：保留色相，只降不透明度。
+            border = rgba((self.color << 8) | 0x98);
         }
         window.paint_quad(
             fill(self.bounds, background)

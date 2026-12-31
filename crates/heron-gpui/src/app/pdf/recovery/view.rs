@@ -11,17 +11,11 @@ impl HeronApp {
             .px(px(4. * GRID))
             .flex()
             .flex_col()
-            .gap(px(tokens::SECTION_GAP))
-            .text_size(px(tokens::BODY))
+            .gap(px(2. * GRID))
+            .text_size(px(tokens::CAPTION))
             .text_color(rgb(tokens::MUTED))
             .child(label.into())
-            .children([0.75, 1., 0.6].map(|width| {
-                div()
-                    .rounded_sm()
-                    .h(px(3. * GRID))
-                    .w(relative(width))
-                    .bg(rgba(tokens::HOVER_RGBA))
-            }))
+            .children([0.92, 0.78, 0.55].map(crate::app::design::controls::loading_line))
     }
 
     pub(in crate::app) fn render_pdf_error(
@@ -32,7 +26,7 @@ impl HeronApp {
     ) -> AnyElement {
         let generation = self.pdf_generation;
         let message = if request.is_none() && error.starts_with("invalid PDF: ") {
-            "文件可能已损坏或格式不正确，请检查文件后重试。"
+            "请检查文件是否损坏，或换成有效的 PDF 后重试。"
         } else {
             error
         }
@@ -60,14 +54,17 @@ impl HeronApp {
                 .flex_none()
                 .h(px(7. * GRID))
                 .px(px(3. * GRID))
-                .rounded(px(tokens::CONTROL_RADIUS))
+                .rounded(px(GRID))
                 .flex()
                 .items_center()
                 .cursor_pointer()
-                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(rgb(tokens::ACCENT))
-                .bg(rgb(tokens::ACCENT_SOFT))
-                .hover(|style| style.bg(rgb(tokens::ACCENT)).text_color(rgb(tokens::PANEL)))
+                .bg(rgb(tokens::PANEL))
+                .border_1()
+                .border_color(rgba(tokens::BORDER_RGBA))
+                .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+                .active(|style| style.bg(rgb(tokens::NAV_SELECTED)))
                 .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                     window.prevent_default()
                 })
@@ -98,7 +95,7 @@ impl HeronApp {
                     .p(px(tokens::PAGE_PAD))
                     .child(
                         div()
-                            .text_size(px(tokens::TITLE))
+                            .text_size(px(tokens::BODY))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(rgb(tokens::TEXT))
                             .child("无法打开 PDF"),
@@ -114,19 +111,25 @@ impl HeronApp {
             .child(
                 div()
                     .id("pdf-error-message")
+                    .debug_selector(|| "pdf-error-message".into())
                     .role(gpui::Role::Label)
                     .aria_label(message.clone())
                     .max_w(relative(1.))
                     .min_w(px(0.))
-                    .truncate()
-                    .text_ellipsis_middle()
+                    .when(request.is_some(), |item| {
+                        item.truncate().text_ellipsis_middle()
+                    })
                     .text_color(rgb(if request.is_some() {
                         tokens::DANGER
                     } else {
                         tokens::MUTED
                     }))
                     .when(request.is_none(), |message| {
-                        message.text_size(px(tokens::BODY))
+                        message
+                            .text_size(px(tokens::BODY))
+                            .whitespace_normal()
+                            .text_center()
+                            .line_height(px(tokens::CODE_LINE))
                     })
                     .child(message)
                     .tooltip(move |_, cx| {

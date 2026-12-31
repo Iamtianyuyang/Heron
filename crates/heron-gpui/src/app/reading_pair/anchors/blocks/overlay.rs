@@ -2,6 +2,7 @@ use super::*;
 use code_resize::{ResizeBand, ResizeEdge, ResizeHandle};
 use density::Stroke;
 use gpui::{CursorStyle, Hitbox, HitboxBehavior};
+use heron_app::session::associations::Hit as AssociationHit;
 use heron_app::StrokeMode;
 use heron_domain::links::LinksFile;
 use paths::Curve;
@@ -18,11 +19,16 @@ pub(super) use replay::WireLayer;
 
 #[derive(Default)]
 pub(in crate::app::reading_pair::anchors) struct Overlay {
+    pub(super) bundle_plan: bundle::Plan,
+    pub(super) bundle_handles: Vec<(usize, Hitbox)>,
+    pub(super) bundling: bool,
+    pub(super) bundle_routes: HashMap<String, Route>,
+    pub(super) merged_ids: std::collections::HashSet<String>,
     pub(super) ports: Vec<Port>,
     pub(super) keys: Vec<PortKey>,
     pub(super) wires: Vec<Wire>,
     detours: HashMap<(PortKey, PortKey), Route>,
-    review: Option<Route>,
+    pub(super) review: Option<Route>,
     pub(super) handles: Vec<(usize, Hitbox)>,
     port_hit_areas: Vec<Bounds<Pixels>>,
     pub(super) strip: Option<Hitbox>,
@@ -32,6 +38,7 @@ pub(in crate::app::reading_pair::anchors) struct Overlay {
     pub(super) targets: Vec<Hitbox>,
     pub(super) preview_strokes: bool,
     pub(super) related: Vec<bool>,
+    pub(super) progressive: bool,
     crowded: bool,
     passive_ports: bool,
     counts: Vec<counts::Label>,
@@ -40,6 +47,188 @@ pub(in crate::app::reading_pair::anchors) struct Overlay {
     pub(super) resize_handles: Vec<ResizeHandle>,
     pub(super) resize_bands: Vec<ResizeBand>,
     pub(super) resize_hovered: Option<(FrameKey, ResizeEdge)>,
+    pub(super) leads: Vec<Lead>,
+    destinations: Vec<Destination>,
+}
+
+pub(super) struct Lead {
+    hit: Option<AssociationHit>,
+    pub(super) paper: usize,
+    pub(super) label: String,
+    pub(super) color: u32,
+}
+
+pub(in crate::app) struct Destination {
+    from: gpui::Point<Pixels>,
+    to: gpui::Point<Pixels>,
+    line: gpui::ShapedLine,
+    bounds: Bounds<Pixels>,
+    ink: gpui::Hsla,
+    action: Option<(Hitbox, AssociationHit)>,
+}
+
+/// Stack endpoint rows in the gap, keeping them apart and inside the band.
+fn place_lead_rows(preferred: &[f32], top: f32, bottom: f32, gap: f32) -> Vec<f32> {
+    let mut order: Vec<usize> = (0..preferred.len()).collect();
+    order.sort_by(|a, b| preferred[*a].total_cmp(&preferred[*b]));
+    let mut rows = vec![top; preferred.len()];
+    let mut cursor = top;
+    for &index in &order {
+        let y = preferred[index].max(cursor).min(bottom);
+        rows[index] = y;
+        cursor = y + gap;
+    }
+    let mut below = bottom;
+    for &index in order.iter().rev() {
+        rows[index] = rows[index].min(below);
+        below = rows[index] - gap;
+    }
+    rows
+}
+
+impl HeronApp {
+    /// A destination outside the open file names its file, never a fake range.
+    pub(in crate::app) fn other_code_label(path: &str, line: u32) -> String {
+        let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let count = name.chars().count();
+        let tail: String = if count <= 12 {
+            name.to_owned()
+        } else {
+            format!("…{}", name.chars().skip(count - 11).collect::<String>())
+        };
+        format!("{tail} L{line}")
+    }
+
+    /// Measure once during prepaint so the visible label and its hit area stay in sync.
+    pub(in crate::app) fn prepare_destinations(
+        leads: Vec<(gpui::Point<Pixels>, String, u32, Option<AssociationHit>)>,
+        view: Bounds<Pixels>,
+        window: &mut Window,
+    ) -> Vec<Destination> {
+        let mut prepared = Vec::with_capacity(leads.len());
+        let top = view.top() + px(60.);
+        let bottom = view.bottom() - px(10.);
+        if leads.is_empty() || bottom < top + px(24.) {
+            return prepared;
+        }
+        let mut pending = Vec::new();
+        for (from, label, color, hit) in leads {
+            if view.left() - from.x < px(56.) {
+                continue;
+            }
+            let x = (view.left() - px(122.)).max(from.x + px(6.));
+            pending.push((x, from.y, from, label, color, hit));
+        }
+        let preferred: Vec<f32> = pending
+            .iter()
+            .map(|(_, y, _, _, _, _)| f32::from(*y) + 23.)
+            .collect();
+        let gap = 19_f32.min(f32::from(bottom - top) / (preferred.len().max(2) - 1) as f32);
+        let rows = place_lead_rows(&preferred, top.into(), bottom.into(), gap);
+        for ((x, _, from, label, color, hit), row) in pending.into_iter().zip(rows) {
+            let to = point(x, px(row));
+            let ink = wire_ink(color, false, false);
+            let mut font = window.text_style().font();
+            font.weight = gpui::FontWeight::SEMIBOLD;
+            let label: gpui::SharedString = label.into();
+            let run = gpui::TextRun {
+                len: label.len(),
+                font,
+                color: ink,
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let line = window
+                .text_system()
+                .shape_line(label, px(11.), &[run], None);
+            let mut x = to.x + px(4.);
+            if x + line.width() > view.left() - px(2.) {
+                // Keep the label in the gap: slide it back towards the paper.
+                x = (view.left() - px(2.) - line.width()).max(from.x + px(2.));
+            }
+            let bounds = Bounds::new(
+                point(x - px(3.), to.y - px(9.)),
+                size(line.width() + px(6.), px(18.)),
+            );
+            let action = hit.map(|target| {
+                (
+                    window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll),
+                    target,
+                )
+            });
+            prepared.push(Destination {
+                from,
+                to,
+                line,
+                bounds,
+                ink,
+                action,
+            });
+        }
+        prepared
+    }
+
+    pub(in crate::app) fn paint_destinations(
+        entity: &Entity<Self>,
+        destinations: Vec<Destination>,
+        window: &mut Window,
+        cx: &mut gpui::App,
+    ) {
+        for Destination {
+            from,
+            to,
+            line,
+            bounds,
+            ink,
+            action,
+        } in destinations
+        {
+            if let Some(path) = crate::app::canvas_ui::wire_path(
+                crate::app::canvas::CanvasPoint::new(from.x.into(), from.y.into()),
+                crate::app::canvas::CanvasPoint::new(to.x.into(), to.y.into()),
+                true,
+                1.25,
+                false,
+            ) {
+                window.paint_path(path, ink.opacity(0.55));
+            }
+            let hovered = action
+                .as_ref()
+                .is_some_and(|(box_, _)| box_.is_hovered(window));
+            window.paint_quad(fill(bounds, gpui::white().opacity(0.92)).corner_radii(px(2.)));
+            if hovered {
+                window.paint_quad(fill(bounds, ink.opacity(0.11)).corner_radii(px(2.)));
+            }
+            let _ = line.paint(
+                bounds.origin + point(px(3.), px(2.)),
+                px(14.),
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+            if let Some((hitbox, hit)) = action {
+                window.set_cursor_style(CursorStyle::PointingHand, &hitbox);
+                let entity = entity.clone();
+                window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
+                    if phase.bubble()
+                        && event.button == gpui::MouseButton::Left
+                        && hitbox.contains(&event.position)
+                        && hitbox.is_hovered_at(event.position, window)
+                    {
+                        entity.update(cx, |app, cx| {
+                            if app.shelf_cutting() {
+                                app.shelf_toggle_cut(cx);
+                            }
+                            app.navigate_association(hit.clone(), Some(window), cx);
+                        });
+                        cx.stop_propagation();
+                    }
+                });
+            }
+        }
+    }
 }
 
 struct FrameGroup {
@@ -78,7 +267,7 @@ pub(super) struct Wire {
     pub(super) color: u32,
 }
 
-/// 框间线色：None = 默认钢灰（tokens::MUTED 0x606775），Some(tone) = 8 档调色板。
+/// 框间线色：None = 默认钢灰（tokens::MUTED），Some(tone) = 8 档调色板。
 /// 解析在渲染时进行，不写回数据库——默认色以后调整时，没选过色的线也跟着变是对的。
 /// 越界档位（库里脏数据、或未来调色板变短）一律走默认色，绝不环绕到别的颜色。
 pub(super) fn frame_wire_color(tone: Option<u8>) -> u32 {
@@ -92,6 +281,21 @@ pub(super) fn stroke_width(active: bool) -> f32 {
     } else {
         1.5
     }
+}
+
+/// 线的墨水：默认线画满不透明，只靠提亮区分层级——选中线比静息线更实色，
+/// 静息线提亮更多以退到背景里；预览态整体压淡。Auto/Focus 的渐进可见度在
+/// 这个底色之上再乘不透明度（见 `density::wire_opacity`），几何与宽度不变。
+pub(super) fn wire_ink(color: u32, active: bool, review: bool) -> gpui::Hsla {
+    if review {
+        return gpui::Hsla::from(rgb(color)).opacity(0.32);
+    }
+    let mut ink = rgb(color);
+    let lift = if active { 0.12 } else { 0.24 };
+    ink.r += (1. - ink.r) * lift;
+    ink.g += (1. - ink.g) * lift;
+    ink.b += (1. - ink.b) * lift;
+    ink.into()
 }
 
 impl Overlay {
@@ -133,6 +337,9 @@ impl Overlay {
     }
 
     pub(super) fn route(&self, wire: &Wire) -> Route {
+        if let Some(bundle) = self.bundle_routes.get(&wire.id) {
+            return bundle.clone();
+        }
         self.detours
             .get(&self.key_pair(wire))
             .cloned()
@@ -180,7 +387,7 @@ impl Overlay {
         });
         let viewport = app.editor_scroll.bounds();
         let first_y = viewport.top()
-            + px(EDITOR_TOP_PADDING + (row as f32 + 0.5) * EDITOR_LINE_HEIGHT)
+            + px(EDITOR_TOP_PADDING + (row as f32 + 0.5) * app.editor_wrap.row_height())
             - app.editor_scroll_offset;
         if !layout
             .visible
@@ -372,6 +579,13 @@ impl Overlay {
             let bounds = app.visible_code_bounds(&preview.code)?;
             Some((resize.frame.clone(), preview.code.clone(), bounds))
         });
+        let visible_rows = match (layouts.first(), layouts.last()) {
+            (Some((first, _)), Some((last, _))) => Some((
+                app.editor_wrap.row(*first).start.line as u32 + 1,
+                app.editor_wrap.row(*last).start.line as u32 + 1,
+            )),
+            _ => None,
+        };
         if let (Some((first, _)), Some((last, _))) = (layouts.first(), layouts.last()) {
             let first = app.editor_wrap.row(*first).start.line as u32 + 1;
             let last = app.editor_wrap.row(*last).start.line as u32 + 1;
@@ -400,7 +614,8 @@ impl Overlay {
                     if let Some(bounds) = bounds {
                         let center = point(
                             app.editor_scroll.bounds().left() + px(12.),
-                            bounds.top() + bounds.size.height.min(px(EDITOR_LINE_HEIGHT)) * 0.5,
+                            bounds.top()
+                                + bounds.size.height.min(px(app.editor_wrap.row_height())) * 0.5,
                         );
                         let mut group = overlay.add_group(
                             file,
@@ -421,7 +636,7 @@ impl Overlay {
         }
         let mut paper_ports: HashMap<FrameKey, FrameGroup> = HashMap::new();
         let mut route = app.paper_port_router(layout);
-        for (area, link, color) in app.page_links() {
+        for ((region_idx, link_idx), area, link, color) in app.page_wire_links() {
             let paper = layout.area(area).intersect(&layout.visible);
             if paper.is_empty()
                 || app.snapshot_ui.checkpoint_blocks(&link.id)
@@ -479,7 +694,8 @@ impl Overlay {
                 app.visible_code_bounds(&moved).map(|bounds| {
                     let center = point(
                         app.editor_scroll.bounds().left() + px(12.),
-                        bounds.top() + bounds.size.height.min(px(EDITOR_LINE_HEIGHT)) * 0.5,
+                        bounds.top()
+                            + bounds.size.height.min(px(app.editor_wrap.row_height())) * 0.5,
                     );
                     let group = overlay.add_group(
                         file,
@@ -513,7 +729,8 @@ impl Overlay {
                     bounds.map(|bounds| {
                         let center = point(
                             app.editor_scroll.bounds().left() + px(12.),
-                            bounds.top() + bounds.size.height.min(px(EDITOR_LINE_HEIGHT)) * 0.5,
+                            bounds.top()
+                                + bounds.size.height.min(px(app.editor_wrap.row_height())) * 0.5,
                         );
                         let mut group = overlay.add_group(
                             file,
@@ -535,6 +752,32 @@ impl Overlay {
                     None
                 }
             };
+            if code.is_none()
+                && app
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.stroke_mode() == StrokeMode::All)
+            {
+                let same_file = app.reading_pair.as_ref()?.path == link.code.path;
+                let above = visible_rows.is_some_and(|(first, _)| link.code.end < first);
+                let below = visible_rows.is_some_and(|(_, last)| link.code.start > last);
+                let missing =
+                    !same_file || (app.cached_code_match(&link.id, &link.code) && (above || below));
+                if missing {
+                    let label = if same_file {
+                        format!("{} L{}", if above { "↑" } else { "↓" }, link.code.start)
+                    } else {
+                        HeronApp::other_code_label(&link.code.path, link.code.start)
+                    };
+                    let color = overlay.ports[paper].color;
+                    overlay.leads.push(Lead {
+                        hit: AssociationHit::at(app.session.as_ref()?, region_idx, link_idx),
+                        paper,
+                        label,
+                        color,
+                    });
+                }
+            }
             if let Some(code) = code {
                 overlay.ports[paper].active |= active;
                 overlay.ports[code].active |= active;
@@ -629,7 +872,11 @@ impl Overlay {
         // Resolve the nearest visible source row before comparing exits. The
         // centre of a long source range can be hundreds of pixels away and
         // make a clear horizontal connection look more costly than a detour.
-        overlay.land_on_source_rows(app.editor_scroll.bounds(), app.editor_scroll_offset);
+        overlay.land_on_source_rows(
+            app.editor_scroll.bounds(),
+            app.editor_scroll_offset,
+            app.editor_wrap.row_height(),
+        );
         let temporary = anchors.blocks.temporary_exit();
         planner::place(
             app,
@@ -651,7 +898,11 @@ impl Overlay {
         );
         // A nested passage may have moved away from a neighbouring dot. Use
         // its final exit for routing, drawing and pointer hit testing alike.
-        overlay.land_on_source_rows(app.editor_scroll.bounds(), app.editor_scroll_offset);
+        overlay.land_on_source_rows(
+            app.editor_scroll.bounds(),
+            app.editor_scroll_offset,
+            app.editor_wrap.row_height(),
+        );
         ports::spread_code_ports_keyed(
             &mut overlay.ports,
             Some(&overlay.keys),
@@ -673,6 +924,7 @@ impl Overlay {
             &anchors.blocks.parents,
         );
         overlay.plan_routes(app, layout, mode);
+        overlay.plan_bundles(app, mode, window);
         let enabled = !app.editing_paper_note()
             && !app.research_copy_open()
             && !app.pair_menu_open()
@@ -722,7 +974,9 @@ impl Overlay {
             }
         }
         if enabled && !anchors.blocks.busy() && mode != StrokeMode::Hidden {
-            overlay.preview_strokes = overlay.wires.iter().any(|wire| wire.stroke != Stroke::Full);
+            // Auto/Focus 随时保留悬停提亮；All 只在有非满墨线时才需要预览。
+            overlay.preview_strokes =
+                overlay.progressive || overlay.wires.iter().any(|wire| wire.stroke != Stroke::Full);
             if overlay
                 .wires
                 .iter()
@@ -897,6 +1151,7 @@ impl Overlay {
         } else {
             self.paint_wires(0..self.wires.len(), entity.read(cx), window, cx);
         }
+        HeronApp::paint_destinations(&entity, std::mem::take(&mut self.destinations), window, cx);
         // 本帧几何快照：测试贴点用，也是断线回缩唯一的「线离场前」来源。
         if let Some(pair) = &entity.read(cx).reading_pair {
             let mut routes = pair.anchors.blocks.painted_routes.borrow_mut();
@@ -1017,12 +1272,21 @@ impl Overlay {
             }
             let solid = port.active || focused || glyph != feedback::Glyph::None;
             let (inside, outline) = if solid { (tone, PANEL) } else { (PANEL, tone) };
-            window.paint_quad(
-                fill(circle, rgb(inside))
-                    .border_color(rgb(outline))
-                    .border_widths(px(if solid { 1.25 } else { 1.6 }))
-                    .corner_radii(radius),
-            );
+            if solid {
+                window.paint_quad(
+                    fill(circle, rgb(inside))
+                        .border_color(rgb(outline))
+                        .border_widths(px(1.25))
+                        .corner_radii(radius),
+                );
+            } else {
+                window.paint_quad(
+                    fill(circle, rgb(inside))
+                        .border_color(rgba((outline << 8) | 0x99))
+                        .border_widths(px(1.))
+                        .corner_radii(radius),
+                );
+            }
             if matches!(glyph, feedback::Glyph::Plus | feedback::Glyph::Minus) {
                 let ink = rgb(PANEL);
                 let thickness = px(1.6);
@@ -1048,8 +1312,10 @@ impl Overlay {
                 label.paint(port, focused, window, cx);
             }
         }
+        self.paint_bundles(&entity, window, cx);
         self.paint_alternative(window);
-        if !self.handles.is_empty()
+        if self.bundling
+            || !self.handles.is_empty()
             || self.strip.is_some()
             || !self.targets.is_empty()
             || !self.resize_handles.is_empty()
@@ -1059,6 +1325,22 @@ impl Overlay {
         {
             self.capture(entity, window);
         }
+    }
+
+    pub(in crate::app::reading_pair::anchors) fn prepare_leads(
+        &mut self,
+        view: Bounds<Pixels>,
+        window: &mut Window,
+    ) {
+        let leads = std::mem::take(&mut self.leads);
+        let points = leads
+            .into_iter()
+            .filter_map(|lead| {
+                let port = self.ports.get(lead.paper)?;
+                Some((port.center, lead.label, lead.color, lead.hit))
+            })
+            .collect();
+        self.destinations = HeronApp::prepare_destinations(points, view, window);
     }
 
     fn emphasis(&self, index: usize) -> drawing::Emphasis {
@@ -1078,6 +1360,21 @@ impl Overlay {
         }
     }
 
+    /// Auto/Focus 的渐进可见度只调墨色深浅；几何、宽度层级与命中都不变。
+    fn wire_stroke_ink(&self, wire: &Wire, stroke: Stroke, hovered: Option<usize>) -> gpui::Hsla {
+        if let Some(tint) = self.bundle_tint(wire, hovered) {
+            return tint;
+        }
+        let ink = wire_ink(wire.color, wire.active, self.review.is_some());
+        if self.review.is_some() || !self.progressive {
+            return ink;
+        }
+        let hovered = hovered == Some(wire.paper) || hovered == Some(wire.code);
+        let related = self.related.get(wire.paper).copied().unwrap_or(false)
+            || self.related.get(wire.code).copied().unwrap_or(false);
+        ink.opacity(density::wire_opacity(stroke, wire.active, hovered, related))
+    }
+
     fn paint_wires(
         &self,
         range: Range<usize>,
@@ -1092,15 +1389,22 @@ impl Overlay {
         let redirect = app.wire_drag().and_then(drag::WireDrag::redirecting);
         let visible = self.wires[range.clone()]
             .iter()
-            .filter(|wire| wire.displayed(hovered) != Stroke::Omitted);
+            .enumerate()
+            .filter(|(_, wire)| wire.displayed(hovered) != Stroke::Omitted);
         let mut paths = app
             .frame_wire_paths()
             .filter(|_| range.len() != self.wires.len() || visible.clone().nth(3).is_some())
             .map(RefCell::borrow_mut);
         #[cfg(debug_assertions)]
         let probe = app.drag_cache_probe();
-        for (index, wire) in visible.enumerate() {
-            let width = stroke_width(wire.active);
+        for (offset, wire) in visible {
+            let index = range.start + offset;
+            let stroke = wire.displayed(hovered);
+            let width = if stroke == Stroke::Faint {
+                density::FAINT_WIDTH
+            } else {
+                stroke_width(wire.active)
+            };
             let route = self.route(wire);
             let shape = Curve::routed(route.clone(), width);
             let path = match &mut paths {
@@ -1109,7 +1413,7 @@ impl Overlay {
                     if let Some(probe) = probe {
                         probe.wire_cached.inc();
                     }
-                    paths.get_or_build(range.start + index, shape, |curve| {
+                    paths.get_or_build(index, shape, |curve| {
                         #[cfg(debug_assertions)]
                         if let Some(probe) = probe {
                             probe.wire_builds.inc();
@@ -1132,15 +1436,7 @@ impl Overlay {
                 }
                 continue;
             };
-            let color = gpui::Hsla::from(rgb(wire.color));
-            window.paint_path(
-                path,
-                if self.review.is_some() {
-                    color.opacity(0.32)
-                } else {
-                    color
-                },
-            );
+            window.paint_path(path, self.wire_stroke_ink(wire, stroke, hovered));
             if let Some(pair) = &app.reading_pair {
                 // 撤销断线时线已经回来了，动画的几何从这一帧的 route 补上；颜色与线色一致。
                 pair.anchors
@@ -1169,5 +1465,18 @@ impl Overlay {
                 probe.wire_paints.inc();
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod lead_tests {
+    use super::place_lead_rows;
+
+    #[test]
+    fn leads_stack_apart_and_stay_in_the_gap() {
+        let rows = place_lead_rows(&[190., 195., 60.], 60., 200., 16.);
+        assert_eq!(rows, vec![184., 200., 60.]);
+        assert!(rows.iter().all(|y| *y >= 60. && *y <= 200.));
+        assert!((rows[0] - rows[1]).abs() >= 15.9);
     }
 }

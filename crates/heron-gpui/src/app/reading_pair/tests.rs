@@ -240,6 +240,10 @@ fn opens_matching_code_and_switches_from_tree(cx: &mut TestAppContext) {
     let path = cx.debug_bounds("desk-source-path").unwrap();
     let slot = cx.debug_bounds("btn-quick-open").unwrap();
     let inset = px(crate::app::design::tokens::GRID);
+    assert!(
+        path.left() - slot.left() <= px(32.),
+        "document icon must leave room for the filename: {path:?} {slot:?}"
+    );
     assert!(path.left() > slot.left() + inset && path.left() < path.right());
     assert_eq!(path.right(), slot.right() - inset);
     let drafts = cx.debug_bounds("desk-drafts").unwrap();

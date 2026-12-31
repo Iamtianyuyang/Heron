@@ -43,6 +43,8 @@ mod shell;
 mod sidebar;
 mod snapshots;
 mod tex;
+mod tool_motion;
+mod tool_skins;
 mod widgets;
 mod window_close;
 mod writing;
@@ -76,6 +78,7 @@ const PDF_CACHE_LIMIT: usize = 3;
 // 名称保留为别名，因为 editor/、阅读台命中测试、粘纸几何与写作页共 80 处引用
 // （p4-slice-plan.md §4 S0「被外部引用时保留别名而非删引用」）。
 const EDITOR_CURRENT_LINE: u32 = tokens::CURRENT_LINE;
+#[cfg(test)]
 const EDITOR_LINE_HEIGHT: f32 = tokens::CODE_LINE;
 const EDITOR_GUTTER_WIDTH: f32 = tokens::CODE_GUTTER;
 const EDITOR_TOP_PADDING: f32 = tokens::CODE_TOP_PAD;
@@ -487,6 +490,9 @@ pub struct HeronApp {
     mcp_ui: McpUiState,
     /// 应用级界面设置（data_dir/config.json 里的三个键），设置页读写的就是它。
     ui_settings: heron_app::settings::UiSettings,
+    /// 当前工具皮肤（内置或自定义图集），设置页切换的就是它。
+    tool_library: [tool_skins::library::Library; 4],
+    tool_importing: Option<usize>,
     settings_damaged: bool,
     settings_error: Option<String>,
     settings_data_dir_error: Option<String>,
@@ -512,7 +518,10 @@ pub struct HeronApp {
     canvas: CanvasState,
     stickies: reading_pair::StickyState,
     tex: tex::Desk,
+    tool_effects: tool_motion::Effects,
     nav_font: f32,
+    /// 代码字号手动覆盖；None = 自动，跟随对照分栏。
+    code_font: Option<f32>,
     pdf_annotations: reading_pair::annotate::State,
     canvas_focus: FocusHandle,
     canvas_positions: Vec<CanvasSavedPosition>,
@@ -549,6 +558,12 @@ impl HeronApp {
         &self.root_focus
     }
 
+    /// 代码编辑器实际字号：手动设置优先，「自动」沿用对照分栏的阶梯。
+    /// 只作用于两个代码编辑器；TeX 与 PDF 版式仍用各自的字号。
+    pub(in crate::app) fn code_font_size(&self) -> f32 {
+        self.code_font.unwrap_or_else(|| self.paired_code_size())
+    }
+
     pub fn new(project: Option<PathBuf>, data_dir: PathBuf, cx: &mut Context<Self>) -> Self {
         let code_memory = if cfg!(test) {
             Arc::new(CodeMemory::with_launch(
@@ -577,7 +592,7 @@ impl HeronApp {
             let index = event.visible_range.start;
             let _ = scroll_weak.update(cx, |app, cx| app.on_markdown_scroll(index, cx));
         });
-        let (ui_settings, sidebar_open, settings_damaged, settings_error, nav_font) =
+        let (ui_settings, sidebar_open, settings_damaged, settings_error, nav_font, code_font) =
             match heron_app::settings::load_ui_settings(&data_dir) {
                 Ok(loaded) => (
                     loaded.settings,
@@ -585,6 +600,7 @@ impl HeronApp {
                     loaded.damaged,
                     None,
                     loaded.nav_font as f32,
+                    loaded.code_font.map(f32::from),
                 ),
                 Err(error) => (
                     heron_app::settings::UiSettings::default(),
@@ -592,14 +608,18 @@ impl HeronApp {
                     false,
                     Some(format!("无法读取设置：{error}")),
                     12.,
+                    None,
                 ),
             };
         if let Some(reduce_motion) = ui_settings.reduce_motion {
             // 显式偏好（含 false）优先于系统设置，保证「开关显示 = 实际行为 = 重启后行为」。
             cx.set_reduce_motion(reduce_motion);
         }
+        let tool_library =
+            std::array::from_fn(|index| tool_skins::library::Library::load(&data_dir, index));
         let mut app = Self {
             nav_font,
+            code_font,
             data_dir,
             session: None,
             project_prompt_open: false,
@@ -686,6 +706,8 @@ impl HeronApp {
             mcp_focus: cx.focus_handle(),
             mcp_ui: McpUiState::default(),
             ui_settings,
+            tool_library,
+            tool_importing: None,
             settings_damaged,
             settings_error,
             settings_data_dir_error: None,
@@ -721,6 +743,7 @@ impl HeronApp {
             canvas: CanvasState::default(),
             stickies: reading_pair::StickyState::default(),
             tex: tex::Desk::default(),
+            tool_effects: tool_motion::Effects::default(),
             pdf_annotations: reading_pair::annotate::State::default(),
             canvas_focus: cx.focus_handle(),
             canvas_positions: Vec::new(),
@@ -1275,7 +1298,8 @@ impl HeronApp {
                 }));
                 self.editor_crlf = editor.contains_crlf();
                 let target_top =
-                    ((saved_line.saturating_sub(1) as f32) * tokens::CODE_LINE - 40.).max(0.);
+                    ((saved_line.saturating_sub(1) as f32) * self.editor_wrap.row_height() - 40.)
+                        .max(0.);
                 self.editor_scroll
                     .set_offset(point(px(0.), px(-target_top)));
                 self.document = Some(DocumentState::text(
@@ -2003,15 +2027,16 @@ impl HeronApp {
             line: line + 1,
             column: 0,
         });
-        let (first, after) =
-            if px((after - first) as f32 * tokens::CODE_LINE + 20.) <= viewport_height {
-                (first, after)
-            } else {
-                let cursor = self.editor_wrap.row_for(position);
-                (cursor, cursor + 1)
-            };
-        let target_top = px(tokens::CODE_TOP_PAD + first as f32 * tokens::CODE_LINE);
-        let target_bottom = px(tokens::CODE_TOP_PAD + after as f32 * tokens::CODE_LINE);
+        let (first, after) = if px((after - first) as f32 * self.editor_wrap.row_height() + 20.)
+            <= viewport_height
+        {
+            (first, after)
+        } else {
+            let cursor = self.editor_wrap.row_for(position);
+            (cursor, cursor + 1)
+        };
+        let target_top = px(tokens::CODE_TOP_PAD + first as f32 * self.editor_wrap.row_height());
+        let target_bottom = px(tokens::CODE_TOP_PAD + after as f32 * self.editor_wrap.row_height());
         let mut next_top = scroll_top;
         if target_top < scroll_top + px(10.) {
             next_top = (target_top - px(10.)).max(px(0.));
@@ -2486,7 +2511,7 @@ impl HeronApp {
         } else {
             px(520.)
         };
-        let rows = ((height / px(tokens::CODE_LINE)).floor() as isize).max(1) - 1;
+        let rows = ((height / px(self.editor_wrap.row_height())).floor() as isize).max(1) - 1;
         self.move_editor_vertical(rows.max(1) * direction, extend, window, cx);
     }
 
@@ -2962,7 +2987,7 @@ impl HeronApp {
         };
         let scroll_top = -self.editor_scroll.offset().y;
         let y = position.y - viewport.top() + scroll_top - px(tokens::CODE_TOP_PAD);
-        let index = ((f32::from(y) / tokens::CODE_LINE).floor() as usize).min(
+        let index = ((f32::from(y) / self.editor_wrap.row_height()).floor() as usize).min(
             self.editor_wrap
                 .row_count(editor.len_lines())
                 .saturating_sub(1),
@@ -3530,12 +3555,16 @@ impl HeronApp {
         let x_start = origin + layout.x_for_index(start_byte);
         let x_end = origin + layout.x_for_index(end_byte);
         let scroll_top = -self.editor_scroll.offset().y;
-        let y =
-            bounds.top() + px(tokens::CODE_TOP_PAD + index as f32 * tokens::CODE_LINE) - scroll_top;
+        let y = bounds.top()
+            + px(tokens::CODE_TOP_PAD + index as f32 * self.editor_wrap.row_height())
+            - scroll_top;
         let _ = window;
         Some(Bounds::from_corners(
             point(x_start, y),
-            point(x_end.max(x_start + px(1.)), y + px(tokens::CODE_LINE - 2.)),
+            point(
+                x_end.max(x_start + px(1.)),
+                y + px(self.editor_wrap.row_height() - 2.),
+            ),
         ))
     }
 
@@ -5732,7 +5761,9 @@ impl HeronApp {
             );
         }
         if let Some(component) = &self.component {
-            return container.child(component.view(cx)).into_any_element();
+            return container
+                .child(component.view(self.code_font_size(), cx))
+                .into_any_element();
         }
         container
             .child(
@@ -5747,9 +5778,9 @@ impl HeronApp {
                     .overflow_y_scroll()
                     .cursor(gpui::CursorStyle::IBeam)
                     .font_family(code_font())
-                    .text_size(px(tokens::CODE))
+                    .text_size(px(self.code_font_size()))
                     .text_color(rgb(TEXT))
-                    .line_height(px(tokens::CODE_LINE))
+                    .line_height(px(tokens::source_leading(self.code_font_size())))
                     .on_key_down(cx.listener(Self::on_editor_key_down))
                     .on_scroll(move |_, _, app| {
                         scroll_entity.update(app, |this, cx| {
@@ -5797,7 +5828,7 @@ impl HeronApp {
                 .items_center()
                 .justify_center()
                 .bg(rgb(design::tokens::BG))
-                .child(Self::pdf_loading("正在后台解析 PDF…"))
+                .child(Self::pdf_loading("正在读取 PDF…"))
                 .into_any_element();
         };
         let current_page = pdf.current_page;
@@ -6509,11 +6540,14 @@ impl HeronApp {
                     .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
                     .px_2()
                     .py(px(design::tokens::GRID))
-                    .rounded(px(design::tokens::CONTROL_RADIUS))
+                    .border_b(px(2.))
+                    .border_color(if selected { rgb(ACCENT) } else { rgba(0) })
                     .cursor_pointer()
-                    .bg(rgb(if selected { ACCENT_SOFT } else { PANEL }))
                     .text_size(px(design::tokens::CAPTION))
-                    .text_color(rgb(if selected { ACCENT } else { MUTED }))
+                    .when(selected, |button| {
+                        button.font_weight(gpui::FontWeight::SEMIBOLD)
+                    })
+                    .text_color(rgb(if selected { TEXT } else { MUTED }))
                     .on_click(listener)
                     .child(label)
                     .into_any_element(),
@@ -6567,34 +6601,48 @@ impl HeronApp {
                     .flex_row()
                     .items_center()
                     .gap_2()
-                    .px_3()
+                    .px_2()
                     .py(px(design::tokens::GRID))
-                    .rounded(px(design::tokens::CONTROL_RADIUS))
+                    .rounded(px(design::tokens::GRID))
                     .cursor_pointer()
-                    .bg(rgb(if selected { ACCENT_SOFT } else { PANEL }))
-                    .hover(|style| style.bg(rgb(tokens::SIDEBAR)))
+                    .when(selected, |row| row.bg(rgb(tokens::NAV_SELECTED)))
+                    .when(!selected, |row| {
+                        row.hover(|style| style.bg(rgb(tokens::SIDEBAR)))
+                    })
                     .on_click(listener)
                     .child(
                         div()
                             .w(px(tag_width))
                             .flex_none()
                             .text_size(px(design::tokens::CAPTION))
-                            .text_color(rgb(if selected { ACCENT } else { MUTED }))
+                            .text_color(rgb(MUTED))
                             .child(tag),
                     )
                     .child(
                         div()
-                            .w(px(176.))
+                            .w(px(if matches!(result, SearchResult::Path(_)) {
+                                152.
+                            } else {
+                                176.
+                            }))
                             .flex_none()
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .truncate()
+                            .when(
+                                matches!(result, SearchResult::Path(_) | SearchResult::Content(_)),
+                                |item| item.text_ellipsis_middle(),
+                            )
                             .text_size(px(design::tokens::CAPTION))
                             .when(matches!(result, SearchResult::Content(_)), |item| {
                                 item.font_features(self.numerals.features())
                             })
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(rgb(if selected { ACCENT } else { TEXT }))
+                            .font_weight(if selected {
+                                gpui::FontWeight::SEMIBOLD
+                            } else {
+                                gpui::FontWeight::MEDIUM
+                            })
+                            .text_color(rgb(TEXT))
                             .child(title),
                     )
                     .when_some(location, |row, location| {
@@ -6616,6 +6664,9 @@ impl HeronApp {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .truncate()
+                            .when(matches!(result, SearchResult::Path(_)), |item| {
+                                item.text_ellipsis_middle()
+                            })
                             .text_size(px(tokens::CAPTION))
                             .text_color(rgb(MUTED))
                             .child(detail),
@@ -6627,9 +6678,16 @@ impl HeronApp {
             div()
                 .text_size(px(design::tokens::CAPTION))
                 .text_color(rgb(MUTED))
-                .child("正在后台搜索…")
+                .debug_selector(|| "search-loading".into())
+                .child(match self.search_mode {
+                    SearchMode::QuickOpen => "正在查找文件…",
+                    SearchMode::Content => "正在搜索项目内容…",
+                    SearchMode::Symbols => "正在查找符号…",
+                    SearchMode::Associations => "正在查找关联…",
+                })
                 .into_any_element()
         } else if let Some(error) = &self.search_error {
+            let detail = error.clone();
             div()
                 .flex()
                 .flex_row()
@@ -6639,6 +6697,7 @@ impl HeronApp {
                 .w_full()
                 .child(
                     div()
+                        .id("search-error-detail")
                         .debug_selector(|| "search-error".to_string())
                         .flex_1()
                         .min_w(px(0.))
@@ -6646,17 +6705,26 @@ impl HeronApp {
                         .truncate()
                         .text_size(px(design::tokens::CAPTION))
                         .text_color(rgb(ERROR))
-                        .child(error.clone()),
+                        .child(error.clone())
+                        .tooltip(move |_, cx| {
+                            cx.new(|_| sidebar::NavigationTip(detail.clone())).into()
+                        }),
                 )
                 .child(
                     div()
                         .id("search-retry")
+                        .debug_selector(|| "search-retry".into())
+                        .role(gpui::Role::Button)
+                        .aria_label("重试搜索")
+                        .flex_none()
                         .px_2()
                         .py(px(design::tokens::GRID))
-                        .rounded(px(design::tokens::CONTROL_RADIUS))
+                        .rounded(px(design::tokens::GRID))
                         .border_1()
                         .border_color(rgba(design::tokens::BORDER_RGBA))
                         .cursor_pointer()
+                        .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
+                        .active(|s| s.bg(rgb(tokens::NAV_SELECTED)))
                         .text_size(px(design::tokens::CAPTION))
                         .text_color(rgb(ACCENT))
                         .on_click(cx.listener(|this, _, _, cx| this.refresh_search(cx)))
@@ -6666,7 +6734,11 @@ impl HeronApp {
         } else if self.search_mode == SearchMode::Associations {
             let count = self.search_results.len();
             let message = if count == 0 {
-                "没有匹配的关联".to_string()
+                if self.search_query.trim().is_empty() {
+                    "当前没有可定位的关联".to_string()
+                } else {
+                    "未找到关联，试试更短的关键词".to_string()
+                }
             } else {
                 format!(
                     "{} / {count} 条关联 · ↑ ↓ 选择 · Enter 定位 · Esc 关闭",
@@ -6718,17 +6790,18 @@ impl HeronApp {
             div()
                 .text_size(px(design::tokens::CAPTION))
                 .text_color(rgb(FAINT))
-                .child(
-                    "↑ ↓ 选择 · Enter 打开 · Esc 关闭 · Ctrl+P 快速打开 · Ctrl+Shift+F 项目搜索 · Ctrl+T 符号",
-                )
+                .child("↑ ↓ 选择    Enter 打开    Esc 关闭")
                 .into_any_element()
         } else if self.search_results.is_empty() {
             let message = if self.search_diagnostics > 0 {
                 format!("没有匹配结果 · 跳过 {} 个文件", self.search_diagnostics)
+            } else if self.search_mode == SearchMode::QuickOpen {
+                "未找到文件，输入文件名的一部分即可查找。".to_string()
             } else {
-                "没有匹配结果".to_string()
+                "项目中未找到匹配内容，试试更短的关键词。".to_string()
             };
             div()
+                .debug_selector(|| "search-empty".to_string())
                 .text_size(px(design::tokens::CAPTION))
                 .font_features(self.numerals.features())
                 .text_color(rgb(MUTED))
@@ -6763,7 +6836,7 @@ impl HeronApp {
         let input_listener = cx.listener(|this, _, window, cx| {
             this.focus_search(window, cx);
         });
-        Some(
+        Some(design::motion::appear(
             div()
                 .id("search-overlay")
                 .debug_selector(|| "search-overlay".to_string())
@@ -6803,7 +6876,8 @@ impl HeronApp {
                                         .id("search-close")
                                         .role(gpui::Role::Button)
                                         .aria_label("关闭搜索")
-                                        .hover(|s| s.bg(rgb(tokens::BG)))
+                                        .hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
+                                        .active(|s| s.bg(rgb(tokens::NAV_SELECTED)))
                                         .px_2()
                                         .py(px(design::tokens::GRID))
                                         .rounded(px(design::tokens::CONTROL_RADIUS))
@@ -6854,9 +6928,10 @@ impl HeronApp {
                                 .pt_2()
                                 .child(footer),
                         ),
-                )
-                .into_any_element(),
-        )
+                ),
+            "search-surface-enter",
+            cx,
+        ))
     }
 }
 
@@ -7622,10 +7697,11 @@ impl EditorTextElement {
         } else {
             px(520.)
         };
-        let first = (((f32::from(scroll_top) - tokens::CODE_TOP_PAD) / tokens::CODE_LINE).floor())
-            .max(0.) as usize;
+        let pitch = app.editor_wrap.row_height();
+        let first =
+            (((f32::from(scroll_top) - tokens::CODE_TOP_PAD) / pitch).floor()).max(0.) as usize;
         let visible_count =
-            ((f32::from(viewport_height) / tokens::CODE_LINE).ceil() as usize).saturating_add(2);
+            ((f32::from(viewport_height) / pitch).ceil() as usize).saturating_add(2);
         let end = first.saturating_add(visible_count).min(line_count);
         let text_color = style.color;
         let cursor_position = cursor_position_for(editor, app.editor_anchor);
@@ -7656,8 +7732,7 @@ impl EditorTextElement {
             bounds.top()
         };
         for index in first..end {
-            let line_top =
-                content_top + px(tokens::CODE_TOP_PAD + index as f32 * tokens::CODE_LINE);
+            let line_top = content_top + px(tokens::CODE_TOP_PAD + index as f32 * pitch);
             let row = app.editor_wrap.row(index);
             let code_x = bounds.left() + px(tokens::CODE_GUTTER) + row.indent;
             if index == first || row.start_byte == 0 {
@@ -7692,7 +7767,7 @@ impl EditorTextElement {
             let number_run = TextRun {
                 len: number_text.len(),
                 font: number_font.clone(),
-                color: rgb(if reviewing { ACCENT } else { FAINT }).into(),
+                color: rgb(if reviewing { ACCENT } else { tokens::MUTED }).into(),
                 background_color: None,
                 underline: None,
                 strikethrough: None,
@@ -7705,7 +7780,7 @@ impl EditorTextElement {
                 fill(
                     Bounds::new(
                         point(bounds.left(), line_top),
-                        size(bounds.size.width, px(tokens::CODE_LINE)),
+                        size(bounds.size.width, px(pitch)),
                     ),
                     rgb(if reviewing {
                         ACCENT_SOFT
@@ -7735,7 +7810,7 @@ impl EditorTextElement {
                 Some(fill(
                     Bounds::from_corners(
                         point(start_x, line_top + px(2.)),
-                        point(end_x, line_top + px(tokens::CODE_LINE - 2.)),
+                        point(end_x, line_top + px(pitch - 2.)),
                     ),
                     rgba(0x2563EB33),
                 ))
@@ -7747,10 +7822,7 @@ impl EditorTextElement {
                     byte_index_for_column(line_text, cursor_position.column - row.start.column);
                 let x = code_x + layout.x_for_index(byte);
                 cursor = Some(fill(
-                    Bounds::new(
-                        point(x, line_top + px(2.)),
-                        size(px(1.5), px(tokens::CODE_LINE - 4.)),
-                    ),
+                    Bounds::new(point(x, line_top + px(2.)), size(px(1.5), px(pitch - 4.))),
                     rgb(ACCENT),
                 ));
             }
@@ -7818,6 +7890,7 @@ impl EditorTextElement {
     ) {
         let code_x = bounds.left() + px(tokens::CODE_GUTTER);
         let gutter_width = px(tokens::CODE_GUTTER - 10.);
+        let scale = window.scale_factor();
         if let Some(viewport) = prepaint.input_bounds {
             let rail = Bounds::new(
                 viewport.origin,
@@ -7826,19 +7899,17 @@ impl EditorTextElement {
             window.paint_quad(fill(rail, rgb(tokens::CODE_RAIL)));
         }
         let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let pitch = tokens::source_leading(f32::from(font_size));
         let font = window.text_system().resolve_font(&style.font());
-        let space = window.text_system().layout_width(
-            font,
-            style.font_size.to_pixels(window.rem_size()),
-            ' ',
-        );
+        let space = window.text_system().layout_width(font, font_size, ' ');
         for line in &prepaint.lines {
             let line_top = line.top;
             #[cfg(test)]
             if let Some(input_bounds) = prepaint.input_bounds {
                 let expected = input_bounds.top()
                     + _entity.read(cx).editor_scroll.offset().y
-                    + px(tokens::CODE_TOP_PAD + line.index as f32 * tokens::CODE_LINE);
+                    + px(tokens::CODE_TOP_PAD + line.index as f32 * pitch);
                 assert!(
                     (line_top - expected).abs() < px(1.),
                     "glyph row {} painted at {line_top:?} instead of {expected:?}",
@@ -7848,15 +7919,17 @@ impl EditorTextElement {
             if let Some(background) = &line.row_background {
                 window.paint_quad(background.clone());
             }
-            line.guides.paint(point(code_x, line_top), space, window);
+            line.guides
+                .paint(point(code_x, line_top), space, px(pitch), window);
             if let Some(selection) = &line.selection {
                 window.paint_quad(selection.clone());
             }
-            let number_x = bounds.left() + gutter_width - line.number.width();
+            let number_x =
+                tokens::snap_to_pixel(bounds.left() + gutter_width - line.number.width(), scale);
             line.number
                 .paint(
                     point(number_x, line_top),
-                    px(tokens::CODE_LINE),
+                    px(pitch),
                     gpui::TextAlign::Left,
                     None,
                     window,
@@ -7866,7 +7939,7 @@ impl EditorTextElement {
             line.layout
                 .paint(
                     point(code_x + line.indent, line_top),
-                    px(tokens::CODE_LINE),
+                    px(pitch),
                     gpui::TextAlign::Left,
                     None,
                     window,

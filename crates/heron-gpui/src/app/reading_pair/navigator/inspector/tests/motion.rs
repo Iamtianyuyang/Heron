@@ -30,7 +30,7 @@ fn summary_lift_leaves_actions_and_list_in_place(cx: &mut TestAppContext) {
         view.update(|window, _| {
             let surface = (card - point(px(0.), px(lift))).scale(window.scale_factor());
             assert!(window.painted_quads().into_iter().any(|quad| {
-                quad.background == gpui::Background::from(rgb(0xFCFDFE))
+                quad.background == gpui::Background::from(rgb(crate::app::design::tokens::SHEET))
                     && quad.bounds == surface
                     && quad.content_mask.bounds.contains(&surface.center())
             }));

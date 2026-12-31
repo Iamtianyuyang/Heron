@@ -34,6 +34,7 @@ pub(super) struct PageAnchors {
     ink: RefCell<routing::InkRows>,
     cache_key: Option<(u64, usize)>,
     links: Vec<(usize, usize)>,
+    destination_links: Vec<(usize, usize)>,
     regions_may_repeat: bool,
     children: HashMap<String, Vec<(usize, usize)>>,
     parameters: parameters::Index,
@@ -268,6 +269,16 @@ impl HeronApp {
                 current.then_some((region, index))
             })
             .collect();
+        anchors.destination_links.clear();
+        anchors
+            .destination_links
+            .extend(file.links.iter().enumerate().filter_map(|(index, link)| {
+                let region = *regions.get(link.region_id.as_deref()?)?;
+                (!link.muted
+                    && link.code.path != pair.path
+                    && file.regions[region].parent_id.is_none())
+                .then_some((region, index))
+            }));
         anchors.regions_may_repeat = regions_may_repeat;
         anchors.blocks.refresh_page(session, standalone, &pair.path);
         anchors.children.clear();
@@ -325,9 +336,27 @@ impl HeronApp {
             .map(|(_, area, link, color)| (area, link, color))
     }
 
+    // A page wire follows the same ordinary-link rules as the code side:
+    // numbered parameters and stale or checkpoint-blocked links get none.
+    pub(in crate::app) fn ordinary_page_wire(&self, id: &str) -> bool {
+        self.reading_pair
+            .as_ref()
+            .is_some_and(|pair| !pair.anchors.parameters.numbered(id))
+            && !self.snapshot_ui.checkpoint_blocks(id)
+            && !self.stale_parameter(id)
+    }
+
     pub(super) fn indexed_page_links(
         &self,
     ) -> impl Iterator<Item = (usize, &PageArea, &Link, u32)> {
+        self.indexed_links_for(false)
+            .map(|((_, i), area, link, color)| (i, area, link, color))
+    }
+
+    fn indexed_links_for(
+        &self,
+        include_other: bool,
+    ) -> impl Iterator<Item = ((usize, usize), &PageArea, &Link, u32)> {
         self.reading_pair
             .as_ref()
             .zip(self.session.as_ref())
@@ -337,6 +366,12 @@ impl HeronApp {
                 pair.anchors
                     .links
                     .iter()
+                    .chain(
+                        pair.anchors
+                            .destination_links
+                            .iter()
+                            .filter(move |_| include_other),
+                    )
                     .filter_map(move |&(region_index, link_index)| {
                         let region = file.regions.get(region_index)?;
                         let link = file.links.get(link_index)?;
@@ -348,8 +383,18 @@ impl HeronApp {
                             |(_, ink)| ink,
                         );
                         let area = pair.anchors.displayed_area(region)?;
-                        Some((link_index, area, link, color))
+                        Some(((region_index, link_index), area, link, color))
                     })
             })
+    }
+
+    pub(in crate::app) fn page_wire_links(
+        &self,
+    ) -> impl Iterator<Item = ((usize, usize), &PageArea, &Link, u32)> {
+        let all = self
+            .session
+            .as_ref()
+            .is_some_and(|session| session.stroke_mode() == heron_app::StrokeMode::All);
+        self.indexed_links_for(all)
     }
 }

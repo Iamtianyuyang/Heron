@@ -58,7 +58,19 @@ impl HeronApp {
         let Route::Located { lines, .. } = current.route else {
             return;
         };
-        self.focus_pair_source(&current.key.link.clone(), lines.0, cx);
+        let link = current.key.link.clone();
+        let (first, last) = lines;
+        // Report the verified range before focus: a numbered or parameter
+        // target then overrides it with richer status text.
+        self.status = Status {
+            tone: Tone::Success,
+            message: if first == last {
+                format!("第 {first} 行")
+            } else {
+                format!("第 {first}–{last} 行")
+            },
+        };
+        self.focus_pair_source(&link, first, cx);
         if self.document.as_ref().is_some_and(|paper| paper.is_pdf) {
             self.request_paper_reveal();
         }
@@ -336,7 +348,7 @@ impl HeronApp {
                                         div()
                                             .min_w(px(0.))
                                             .truncate()
-                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .font_weight(gpui::FontWeight::MEDIUM)
                                             .child(title.clone()),
                                     ),
                             ),
@@ -404,7 +416,8 @@ impl HeronApp {
                                                     }))
                                                     .truncate()
                                                     .text_ellipsis_start()
-                                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                                    .font_weight(gpui::FontWeight::MEDIUM)
+                                                    .text_color(rgb(tokens::TEXT))
                                                     .child(file.clone()),
                                             )
                                             .when_some(function, |group, name| {
@@ -414,7 +427,7 @@ impl HeronApp {
                                                             .flex_none()
                                                             .when(detailed, |el| el.px(px(3.)))
                                                             .text_color(rgb(tokens::MUTED))
-                                                            .child("/"),
+                                                            .child("·"),
                                                     )
                                                     .child(
                                                         div()
@@ -440,12 +453,11 @@ impl HeronApp {
                                             .px(px(tokens::GRID))
                                             .h(px(20.))
                                             .line_height(px(20.))
-                                            .rounded(px(tokens::GRID))
                                             .font_family(code_font())
                                             .font_features(self.numerals.features())
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
                                             .text_size(px(tokens::CAPTION))
                                             .text_color(rgb(tokens::ACCENT))
-                                            .bg(rgb(tokens::ACCENT_SOFT))
                                             .child(range),
                                     ),
                             ),

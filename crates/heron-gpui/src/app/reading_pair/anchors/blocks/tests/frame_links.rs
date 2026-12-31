@@ -839,7 +839,7 @@ fn unselected_frame_corner_drag_resizes_region_without_creating_one(cx: &mut Tes
 fn frame_link_color_card_undo_and_reopen_persist_color_only(cx: &mut TestAppContext) {
     use super::super::overlay::frame_wire_color;
     assert_eq!(frame_wire_color(None), crate::app::design::tokens::MUTED);
-    assert_eq!(crate::app::design::tokens::MUTED, 0x606775);
+    assert_eq!(crate::app::design::tokens::MUTED, 0x60635F);
     assert_eq!(frame_wire_color(Some(2)), 0x7C3AED);
 
     let (fixture, app, view) = open(cx);

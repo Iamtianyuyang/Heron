@@ -136,8 +136,17 @@ impl HeronApp {
                     .child(gpui::img(brand_mark()).size(px(24.)).flex_none())
                     .child(
                         div()
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_size(px(self.nav_font + 2.))
+                            .font_weight(if tools {
+                                gpui::FontWeight::MEDIUM
+                            } else {
+                                gpui::FontWeight::SEMIBOLD
+                            })
+                            .text_size(px(if tools {
+                                self.nav_font
+                            } else {
+                                self.nav_font + 2.
+                            }))
+                            .when(tools, |el| el.text_color(rgb(tokens::MUTED)))
                             .child("Heron"),
                     ),
             )
@@ -156,7 +165,7 @@ impl HeronApp {
                             .min_w(px(0.))
                             .max_w(px(if compact { 112. } else { 240. }))
                             .text_size(px(self.nav_font))
-                            .text_color(rgb(TEXT))
+                            .text_color(rgb(if tools { tokens::MUTED } else { TEXT }))
                             .when(!compact, |el| {
                                 el.child(
                                     div()
@@ -179,7 +188,19 @@ impl HeronApp {
                     )
                 },
             )
-            .when(tools, |bar| bar.child(self.tex_tools(cx)))
+            .when(tools, |bar| {
+                bar.when(!compact, |bar| {
+                    bar.child(
+                        div()
+                            .flex_none()
+                            .w(px(1.))
+                            .h(px(14.))
+                            .mx(px(tokens::GRID))
+                            .bg(rgb(tokens::LINE)),
+                    )
+                })
+                .child(self.tex_tools(cx))
+            })
             .child(if self.custom_title_bar() {
                 chrome::drag_region("window-drag")
             } else {
@@ -227,28 +248,45 @@ impl HeronApp {
         let mcp = self.mcp_ui.open;
         let open = self.shell_menu_open();
         let search = action_frame("搜索项目内容", "btn-search")
+            .text_color(rgb(tokens::MUTED))
             .text_size(px(self.nav_font))
-            .gap(px(6.))
-            .child(Icon::Search.draw(16., tokens::MUTED))
+            .gap(px(2. * tokens::GRID))
+            .child(Icon::Search.draw((self.nav_font + 4.).clamp(16., 18.), tokens::MUTED))
             .child("搜索")
             .when(!compact, |el| {
-                el.min_w(px(140.)).bg(rgb(tokens::SIDEBAR)).child(
-                    div()
-                        .ml_auto()
-                        .text_size(px(tokens::CAPTION))
-                        .text_color(rgb(tokens::MUTED))
-                        .child("Ctrl K"),
-                )
+                el.min_w(px(140.))
+                    .bg(rgb(tokens::BG))
+                    .border_1()
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .child(
+                        div()
+                            .ml_auto()
+                            .flex()
+                            .items_center()
+                            .gap(px(tokens::GRID))
+                            .child(div().flex_none().w(px(1.)).h(px(12.)).bg(rgb(tokens::LINE)))
+                            .child(
+                                div()
+                                    .text_size(px((self.nav_font - 1.).max(11.)))
+                                    .text_color(rgb(tokens::MUTED))
+                                    .child("Ctrl K"),
+                            ),
+                    )
             });
         let waiting = self.mcp_ui.waiting_for_review();
         let dock = action_frame(if mcp { "收起问 AI" } else { "问 AI · MCP" }, "btn-mcp")
+            .text_color(rgb(tokens::TEXT))
+            .font_weight(gpui::FontWeight::MEDIUM)
             .aria_expanded(mcp)
             .when(mcp, |b| {
                 b.bg(rgb(tokens::ACCENT_SOFT))
                     .text_color(rgb(tokens::ACCENT))
             })
             .when(!compact, |el| {
-                el.child(Icon::Network.draw(16., if mcp { tokens::ACCENT } else { tokens::MUTED }))
+                el.child(Icon::Network.draw(
+                    (self.nav_font + 4.).clamp(16., 18.),
+                    if mcp { tokens::ACCENT } else { tokens::MUTED },
+                ))
             })
             .text_size(px(self.nav_font))
             .child("问 AI")
@@ -256,13 +294,12 @@ impl HeronApp {
                 el.child(div().size(px(6.)).rounded_full().bg(rgb(tokens::ACCENT)))
             });
         let files = action_frame("文件/项目", "btn-shell-more")
+            .text_color(rgb(tokens::MUTED))
             .aria_expanded(open)
-            .bg(rgb(if open {
-                tokens::ACCENT_SOFT
-            } else {
-                tokens::SIDEBAR
-            }))
-            .when(open, |b| b.text_color(rgb(tokens::ACCENT)))
+            .when(open, |b| {
+                b.bg(rgb(tokens::ACCENT_SOFT))
+                    .text_color(rgb(tokens::ACCENT))
+            })
             .text_size(px(self.nav_font))
             .child("更多")
             .child(Icon::Chevron.draw(14., tokens::MUTED));
@@ -486,11 +523,12 @@ impl HeronApp {
                     .flex()
                     .items_center()
                     .justify_between()
-                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .rounded(px(tokens::GRID))
                     .text_size(px(tokens::BODY))
                     .text_color(rgb(tokens::TEXT))
                     .when(active, |r| {
-                        r.bg(rgb(tokens::ACCENT_SOFT))
+                        r.bg(rgb(tokens::NAV_SELECTED))
+                            .font_weight(gpui::FontWeight::MEDIUM)
                             .text_color(rgb(tokens::ACCENT))
                     })
                     .when(matches!(item, FileAction::ConfirmImport), |r| {
@@ -606,7 +644,11 @@ impl HeronApp {
     pub(super) fn render_status_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let warning = status_warning_badge(self.warnings.len(), self.skipped_records);
         let message = self.status_bar_message().map(str::to_owned);
-        let tone = self.status.tone.color();
+        let tone = if self.status.tone == Tone::Success {
+            MUTED
+        } else {
+            self.status.tone.color()
+        };
         div()
             .debug_selector(|| "status-bar".into())
             .flex_none()
@@ -616,7 +658,7 @@ impl HeronApp {
             .flex()
             .items_center()
             .gap(px(tokens::SECTION_GAP))
-            .bg(rgb(tokens::SIDEBAR))
+            .bg(rgb(tokens::PANEL))
             .border_t_1()
             .border_color(rgba(tokens::BORDER_RGBA))
             .text_size(px(tokens::CAPTION))
@@ -654,17 +696,41 @@ impl HeronApp {
                                 "本地数据库 · SQLite · rev {}",
                                 session.state().registry_revision
                             );
+                            let counts = format!(
+                                "{} 个区域 · {} 处关联",
+                                file.regions.len(),
+                                file.links.len()
+                            );
                             row.child(
                                 div()
                                     .id("project-counts")
-                                    .child(format!(
-                                        "{} 个区域   ·   {} 处关联",
-                                        file.regions.len(),
-                                        file.links.len()
-                                    ))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(2. * tokens::GRID))
+                                    .aria_label(counts)
                                     .tooltip(move |_, cx| {
                                         cx.new(|_| sidebar::NavigationTip(detail.clone())).into()
-                                    }),
+                                    })
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "status-regions".into())
+                                            .text_color(rgb(tokens::MUTED))
+                                            .child(format!("{} 个区域", file.regions.len())),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .w(px(1.))
+                                            .h(px(10.))
+                                            .bg(rgb(tokens::LINE)),
+                                    )
+                                    .child(
+                                        div()
+                                            .debug_selector(|| "status-links".into())
+                                            .font_weight(gpui::FontWeight::MEDIUM)
+                                            .text_color(rgb(tokens::MUTED))
+                                            .child(format!("{} 处关联", file.links.len())),
+                                    ),
                             )
                         },
                     )

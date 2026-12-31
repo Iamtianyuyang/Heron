@@ -89,6 +89,7 @@ pub(super) fn dialog_button(
     frame(label.into(), selector, kind, true)
         .h(px(tokens::ROW))
         .px_3()
+        .rounded(px(tokens::GRID))
         .track_focus(focus)
         .tab_stop(true)
         .focus(|style| {
@@ -96,6 +97,13 @@ pub(super) fn dialog_button(
                 tokens::TEXT
             } else {
                 tokens::ACCENT
+            }))
+        })
+        .active(|style| {
+            style.bg(rgb(if matches!(kind, ButtonKind::Primary) {
+                tokens::ACCENT_HOVER
+            } else {
+                tokens::NAV_SELECTED
             }))
         })
         .on_click(cx.listener(move |app, _, window, cx| {

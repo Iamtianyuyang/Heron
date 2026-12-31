@@ -41,6 +41,7 @@ impl HeronApp {
             }
         };
         div()
+            .text_size(px(self.nav_font))
             .flex()
             .flex_row()
             .items_center()
@@ -158,19 +159,19 @@ fn sidebar_mode_button(
         .items_center()
         .justify_center()
         .px(px(inset))
-        .rounded(px(design::tokens::CONTROL_RADIUS))
+        .border_b_2()
+        .border_color(if active { rgb(ACCENT) } else { gpui::rgba(0) })
         .aria_selected(active)
-        .when(active, |button| button.bg(rgb(tokens::NAV_SELECTED)))
         .hover(|style| style.bg(rgba(design::tokens::HOVER_RGBA)))
         .cursor_pointer()
-        .text_size(px(tokens::CAPTION))
-        .line_height(px(18.))
+        .whitespace_nowrap()
+        .line_height(px(20.))
         .font_weight(if active {
             gpui::FontWeight::SEMIBOLD
         } else {
             gpui::FontWeight::NORMAL
         })
-        .text_color(rgb(if active { ACCENT } else { MUTED }))
+        .text_color(rgb(if active { tokens::TEXT } else { MUTED }))
         .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
             window.prevent_default()
         })

@@ -84,13 +84,14 @@ fn resize_anchor(
 fn code_frame_resize_snaps_to_editor_rows_clamps_one_line_and_preserves_columns() {
     let viewport_top = px(100.);
     let scroll = px(20.);
+    let content_top = viewport_top - scroll;
     let rows = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5)];
     let edge = |row: usize| {
         viewport_top + px(EDITOR_TOP_PADDING + row as f32 * EDITOR_LINE_HEIGHT) - scroll
     };
     let anchor = resize_anchor(2, 4, Some(3), Some(9));
     let range = |top: bool, y: Pixels| {
-        snap_code_frame_range(&anchor, top, &rows, 5, viewport_top, scroll, y).unwrap()
+        snap_code_frame_range(&anchor, top, &rows, 5, content_top, EDITOR_LINE_HEIGHT, y).unwrap()
     };
     let moved_top = range(true, edge(2));
     assert_eq!((moved_top.start, moved_top.end), (3, 4));
@@ -111,19 +112,44 @@ fn code_frame_resize_snaps_to_editor_rows_clamps_one_line_and_preserves_columns(
 fn code_frame_resize_maps_wrapped_rows_and_rejects_invalid_ranges() {
     let viewport_top = px(40.);
     let scroll = px(0.);
+    let content_top = viewport_top - scroll;
     let wrapped = [(0, 1), (1, 2), (2, 2), (3, 4)];
     let edge = |row: usize| viewport_top + px(EDITOR_TOP_PADDING + row as f32 * EDITOR_LINE_HEIGHT);
     let anchor = resize_anchor(1, 4, None, None);
-    let top =
-        snap_code_frame_range(&anchor, true, &wrapped, 4, viewport_top, scroll, edge(2)).unwrap();
+    let top = snap_code_frame_range(
+        &anchor,
+        true,
+        &wrapped,
+        4,
+        content_top,
+        EDITOR_LINE_HEIGHT,
+        edge(2),
+    )
+    .unwrap();
     assert_eq!((top.start, top.end), (2, 4));
     assert_eq!((top.start_column, top.end_column), (None, None));
-    let bottom =
-        snap_code_frame_range(&anchor, false, &wrapped, 4, viewport_top, scroll, edge(4)).unwrap();
+    let bottom = snap_code_frame_range(
+        &anchor,
+        false,
+        &wrapped,
+        4,
+        content_top,
+        EDITOR_LINE_HEIGHT,
+        edge(4),
+    )
+    .unwrap();
     assert_eq!((bottom.start, bottom.end), (1, 4));
     let columns = resize_anchor(1, 2, Some(4), Some(8));
-    let kept =
-        snap_code_frame_range(&columns, false, &wrapped, 4, viewport_top, scroll, edge(1)).unwrap();
+    let kept = snap_code_frame_range(
+        &columns,
+        false,
+        &wrapped,
+        4,
+        content_top,
+        EDITOR_LINE_HEIGHT,
+        edge(1),
+    )
+    .unwrap();
     assert_eq!((kept.start, kept.end), (1, 1));
     assert_eq!((kept.start_column, kept.end_column), (Some(4), Some(8)));
 
@@ -132,8 +158,8 @@ fn code_frame_resize_maps_wrapped_rows_and_rejects_invalid_ranges() {
         true,
         &wrapped,
         4,
-        viewport_top,
-        scroll,
+        content_top,
+        EDITOR_LINE_HEIGHT,
         edge(1),
     )
     .is_none());
@@ -142,8 +168,8 @@ fn code_frame_resize_maps_wrapped_rows_and_rejects_invalid_ranges() {
         false,
         &wrapped,
         4,
-        viewport_top,
-        scroll,
+        content_top,
+        EDITOR_LINE_HEIGHT,
         edge(1),
     )
     .is_none());
@@ -152,14 +178,21 @@ fn code_frame_resize_maps_wrapped_rows_and_rejects_invalid_ranges() {
         false,
         &wrapped,
         4,
-        viewport_top,
-        scroll,
+        content_top,
+        EDITOR_LINE_HEIGHT,
         edge(1),
     )
     .is_none());
-    assert!(
-        snap_code_frame_range(&anchor, false, &[], 4, viewport_top, scroll, edge(1),).is_none()
-    );
+    assert!(snap_code_frame_range(
+        &anchor,
+        false,
+        &[],
+        4,
+        content_top,
+        EDITOR_LINE_HEIGHT,
+        edge(1),
+    )
+    .is_none());
 }
 
 #[gpui::test]

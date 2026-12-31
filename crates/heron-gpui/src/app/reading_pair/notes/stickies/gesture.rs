@@ -130,6 +130,7 @@ impl HeronApp {
             self.stickies.ready.get_mut().take();
         }
         self.stickies.selected = id.clone();
+        self.tool_effects.clip = id.clone().map(|id| (id, std::time::Instant::now()));
         self.stickies.press = Some(Press {
             version,
             id,

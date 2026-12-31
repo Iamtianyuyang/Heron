@@ -127,9 +127,9 @@ try {
   Save-HeronFrame 'pair'
   # Box the abstract's block-sparse extension. Keep the block, select the
   # FlashBlocksparseAttention declaration and docstring, then drag the ports.
-  Invoke-HeronPointer 366 640 931 670
+  Invoke-HeronPointer 366 632 931 662
   Save-HeronFrame 'passage'
-  Invoke-HeronPointer 555 699
+  Invoke-HeronPointer 555 691
   Invoke-HeronPointer 1136 382 1270 563
   Save-HeronFrame 'selection'
   Invoke-HeronPointer 1320 600
@@ -141,7 +141,7 @@ try {
     [Math]::Abs($p.area_top - 508057) -lt 5000 -and [Math]::Abs($p.area_bottom - 536493) -lt 5000
   $source = $blocks.source.Count -eq 1 -and $s.code_path -eq $codeFile -and $s.start_line -eq 15 -and $s.end_line -eq 24
   Add-Result 'unlinked-blocks' ($passage -and $source -and $blocks.links -eq 0) "passage=$passage source=$source"
-  Invoke-HeronPointer 931 655 1084 382
+  Invoke-HeronPointer 931 647 1084 376
   Invoke-HeronPointer 69 68
   $created = Get-RegistryState 'afterLink'
   $want = if ($FailAssert) { 2 } else { 1 }

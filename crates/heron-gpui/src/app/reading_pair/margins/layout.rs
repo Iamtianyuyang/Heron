@@ -194,7 +194,10 @@ impl Layout {
             let em = page_text
                 .and_then(|t| t.body_metrics_at((area.top + area.bottom) as f32 / (2. * SCALE)))
                 .map_or(10. / info.height, |m| m.0);
-            let font = (width * (em * info.height / info.width)).max(px(6.));
+            let font = px(tokens::paper_font(
+                em,
+                f32::from(width) * info.height / info.width,
+            ));
             let fit = width * app.pdf_zoom.factor().max(1.).recip();
             let max_width = app
                 .reading_pair
@@ -210,7 +213,7 @@ impl Layout {
                 width: 0.,
                 height: px(HEIGHT),
                 font,
-                line: px((f32::from(font) * 1.4).ceil()),
+                line: px(tokens::paper_leading(f32::from(font))),
                 label_width: if link_index.is_some() {
                     font.min(px(tokens::CAPTION)) * 3.7
                 } else {

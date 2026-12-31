@@ -67,9 +67,9 @@ impl HeronApp {
         mcp_section("mcp-setup")
             .border_t_0()
             .pt_0()
-            .child(ask::heading("1   配置当前项目"))
+            .child(ask::section_title("客户端配置").debug_selector(|| "mcp-summary".to_string()))
             .child(ask::caption(
-                "首次使用或切换项目时，将配置添加到 AI 客户端并重新连接。已配置可直接配对。",
+                "首次使用或切换项目时，请先配置并重连 AI 客户端。",
             ))
             .child(
                 div()

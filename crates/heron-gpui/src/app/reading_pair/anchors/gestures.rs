@@ -108,6 +108,14 @@ impl HeronApp {
         }
         if self
             .reading_pair
+            .as_mut()
+            .is_some_and(|pair| pair.anchors.blocks.cancel_bundle_input())
+        {
+            cx.notify();
+            return true;
+        }
+        if self
+            .reading_pair
             .as_ref()
             .is_some_and(|pair| pair.anchors.paper_pending.is_some())
         {

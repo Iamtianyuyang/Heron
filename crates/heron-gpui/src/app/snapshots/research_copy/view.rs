@@ -101,22 +101,23 @@ impl HeronApp {
                     .child(
                         div()
                             .text_color(rgb(tokens::TEXT))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("修改只保存在副本中，原项目保持不变。"),
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .child("后续修改只保存在副本中，原项目不变。"),
                     )
-                    .child("打开副本后，可随时与创建时的源码对比。")
+                    .child("可随时对照创建副本时的源码。")
                     .child(
                         div()
                             .debug_selector(|| "desk-copy-destination".to_string())
                             .font_family(code_font())
                             .text_size(px(tokens::CODE))
                             .line_height(px(tokens::CODE_LINE))
-                            .bg(rgb(tokens::SIDEBAR))
-                            .p_2()
+                            .border_t_1()
+                            .border_color(rgba(tokens::BORDER_RGBA))
+                            .pt(px(2. * tokens::GRID))
                             .text_color(rgb(tokens::TEXT))
                             .flex()
                             .flex_wrap()
-                            .child("保存到：")
+                            .child(div().text_color(rgb(tokens::MUTED)).child("保存到："))
                             .children(
                                 destination_label(plan.destination())
                                     .split_inclusive(std::path::MAIN_SEPARATOR)
@@ -169,7 +170,7 @@ impl HeronApp {
             .when(!diff, |panel| panel.h(px(300.)))
             .when(diff, |panel| panel.w(relative(0.92)))
             .gap_3()
-            .rounded(px(tokens::CARD_RADIUS))
+            .rounded(px(tokens::CONTROL_RADIUS))
             .border_1()
             .border_color(rgba(tokens::BORDER_RGBA))
             .bg(rgb(tokens::PANEL))
@@ -183,11 +184,9 @@ impl HeronApp {
                     .text_size(px(tokens::TITLE))
                     .text_color(rgb(tokens::TEXT))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .h(px(tokens::BAR))
+                    .h(px(tokens::ROW))
                     .flex()
                     .items_center()
-                    .border_b_1()
-                    .border_color(rgba(tokens::BORDER_RGBA))
                     .child(title),
             )
             .child(

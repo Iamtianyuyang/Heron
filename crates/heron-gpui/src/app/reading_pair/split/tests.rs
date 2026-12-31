@@ -31,6 +31,7 @@ fn physical_limits_apply_to_available_width_without_subtracting_a_second_rail() 
         let geometry = Geometry {
             width: px(width),
             left: px(218.),
+            has_aux: false,
         };
         assert!(!geometry.single());
         assert_eq!(geometry.paper(0.5), px(center));
@@ -181,11 +182,14 @@ fn drawer_yields_to_both_panes_and_returns_to_a_docked_tree(cx: &mut TestAppCont
     click(view, "desk-edit-source");
     click(view, "desk-toggle-inspector");
     view.simulate_resize(size(px(1150.), px(696.)));
-    assert_eq!(divider(view).x, px(670.));
+    assert_eq!(divider(view).x, px(543.));
     assert!(view.debug_bounds("btn-sidebar-files").is_some());
-    assert!(view.debug_bounds("editor-scroll").unwrap().size.width >= px(480.));
+    let editor = view.debug_bounds("editor-scroll").unwrap();
+    let inspector = view.debug_bounds("desk-pair-inspector").unwrap();
+    assert!(editor.size.width >= px(300.));
+    assert!(editor.right() <= inspector.left());
     view.simulate_resize(size(px(960.), px(640.)));
-    assert_eq!(divider(view).x, px(480.));
+    assert_eq!(divider(view).x, px(336.));
     assert!(view.debug_bounds("btn-sidebar-files").is_none());
     click(view, "desk-toggle-sidebar");
     assert_eq!(divider(view).x, px(480.));
@@ -194,6 +198,7 @@ fn drawer_yields_to_both_panes_and_returns_to_a_docked_tree(cx: &mut TestAppCont
     view.simulate_keystrokes("escape");
     view.run_until_parked();
     assert!(view.debug_bounds("btn-sidebar-files").is_none());
+    assert_eq!(divider(view).x, px(336.));
     view.simulate_resize(size(px(2560.), px(1440.)));
     let center = divider(view);
     let panel = view.debug_bounds("desk-pair-inspector").unwrap();
@@ -288,7 +293,11 @@ fn hidden_pdf_wires_still_allow_drag_and_preserve_page_anchor(cx: &mut TestAppCo
     });
     let origin = divider(view);
     let original = view.debug_bounds("pdf-page").unwrap();
-    assert_eq!(original.size.width, px(927.));
+    assert_eq!(original.size.width, px(797.));
+    assert_eq!(
+        view.debug_bounds("desk-pair-gap").unwrap().size.width,
+        px(260.)
+    );
     let moved = origin - point(px(130.), px(0.));
     view.simulate_mouse_down(origin, MouseButton::Left, Modifiers::none());
     view.simulate_mouse_move(moved, MouseButton::Left, Modifiers::none());
@@ -316,8 +325,11 @@ fn hidden_pdf_wires_still_allow_drag_and_preserve_page_anchor(cx: &mut TestAppCo
     view.simulate_mouse_move(target, MouseButton::Left, Modifiers::none());
     view.simulate_mouse_up(target, MouseButton::Left, Modifiers::none());
     assert_eq!(divider(view), target);
-    assert_eq!(view.debug_bounds("pdf-page").unwrap().size.width, px(991.));
-    assert_eq!(view.debug_bounds("editor-scroll").unwrap().left(), target.x);
+    assert_eq!(view.debug_bounds("pdf-page").unwrap().size.width, px(861.));
+    assert_eq!(
+        view.debug_bounds("editor-scroll").unwrap().left(),
+        target.x + px(130.)
+    );
     assert!(view.debug_bounds("desk-more").unwrap().right() < px(2560.));
     wait_saved(view, &app);
 }
@@ -369,12 +381,12 @@ fn inspector_starts_hidden_and_explicit_open_reclaims_width_and_uses_drawer_when
     click(view, "desk-toggle-inspector");
     view.simulate_resize(size(px(1366.), px(768.)));
     view.run_until_parked();
-    assert_eq!(divider(view).x, px(795.));
+    assert_eq!(divider(view).x, px(651.));
     let drawer = view.debug_bounds("desk-pair-inspector").unwrap();
     assert_eq!(drawer.right(), px(1366.));
     assert_eq!(drawer.size.width, px(288.));
     let editor = view.debug_bounds("editor-scroll").unwrap();
-    assert!(editor.contains(&drawer.center()));
+    assert!(editor.right() <= drawer.left());
     app.read_with(&*view, |app, _| {
         let pair = app.reading_pair.as_ref().unwrap();
         assert_eq!(pair.split.inspector_preference, Some(true));
@@ -396,4 +408,28 @@ fn inspector_starts_hidden_and_explicit_open_reclaims_width_and_uses_drawer_when
     view.run_until_parked();
     assert_eq!(divider(view).x, px(1072.));
     assert!(view.debug_bounds("desk-pair-inspector").is_none());
+}
+
+#[gpui::test]
+fn shared_aux_slot_keeps_mcp_and_inspector_from_overlapping_the_pair(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    let (_, view) =
+        cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
+    view.simulate_resize(size(px(1920.), px(1080.)));
+    view.run_until_parked();
+    click(view, "link-lnk_noise");
+    click(view, "desk-edit-source");
+    view.simulate_resize(size(px(960.), px(640.)));
+    view.run_until_parked();
+    click(view, "desk-toggle-inspector");
+    divider(view);
+    let inspector = view.debug_bounds("desk-pair-inspector").unwrap();
+    assert!(view.debug_bounds("editor-scroll").unwrap().right() <= inspector.left());
+    click(view, "btn-mcp");
+    divider(view);
+    assert!(view.debug_bounds("desk-pair-inspector").is_none());
+    assert!(view.debug_bounds("mcp-header").is_some());
+    click(view, "mcp-collapse");
+    divider(view);
+    assert!(view.debug_bounds("desk-pair-inspector").is_some());
 }

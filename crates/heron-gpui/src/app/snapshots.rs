@@ -10,8 +10,11 @@ use gpui::{
 use heron_app::{ProjectSnapshot, SnapshotChangeKind, SnapshotContext, SnapshotDiff, SnapshotPair};
 
 use super::{
-    code_font, design::tokens, next_char_boundary, offset_from_utf16, offset_to_utf16,
-    previous_char_boundary, reading_pair::same_source, CenterView, HeronApp, Status, Tone,
+    code_font,
+    design::{motion, tokens},
+    next_char_boundary, offset_from_utf16, offset_to_utf16, previous_char_boundary,
+    reading_pair::same_source,
+    CenterView, HeronApp, Status, Tone,
 };
 use crate::app::shell::{rail, rail_heading, rail_item, start_view, toolbar, Workspace};
 
@@ -1458,7 +1461,7 @@ impl HeronApp {
             .id("snapshot-header")
             .debug_selector(|| "snapshot-header".to_string())
             .overflow_x_scroll()
-            .child(
+            .child(motion::appear(
                 div()
                     .flex_1()
                     .min_w(px(0.))
@@ -1470,7 +1473,13 @@ impl HeronApp {
                         Some(SnapshotMode::Fork) => "另建项目",
                         None => "快照详情",
                     }),
-            )
+                match ui.mode {
+                    Some(SnapshotMode::Restore) => "snapshot-title-restore",
+                    Some(SnapshotMode::Fork) => "snapshot-title-fork",
+                    None => "snapshot-title-detail",
+                },
+                cx,
+            ))
             .child(header_actions);
 
         let mut body = div()
@@ -1498,10 +1507,9 @@ impl HeronApp {
                     .w_full()
                     .px_3()
                     .py_2()
-                    .rounded(px(tokens::CONTROL_RADIUS))
-                    .border_1()
-                    .border_color(rgba((tokens::DANGER << 8) | 102))
-                    .bg(rgba(tokens::DIFF_DEL_RGBA))
+                    .border_l(px(2.))
+                    .border_color(rgb(tokens::DANGER))
+                    .bg(rgb(tokens::DANGER_SOFT))
                     .text_size(px(tokens::BODY))
                     .text_color(rgb(tokens::DANGER))
                     .child(error.clone()),
@@ -2027,6 +2035,7 @@ impl HeronApp {
                     .flex()
                     .flex_row()
                     .h(px(tokens::ROW_COMPACT))
+                    .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
                     .child(
                         cell(&row.current, research)
                             .border_r_1()
@@ -2066,43 +2075,62 @@ impl HeronApp {
                     .w_full()
                     .flex()
                     .flex_row()
-                    .items_center()
                     .border_b_1()
                     .border_color(rgba(tokens::BORDER_RGBA))
                     .bg(rgb(tokens::SIDEBAR))
                     .child(
                         div()
-                            .debug_selector(|| "snapshot-diff-current".to_string())
                             .flex_1()
                             .min_w(px(0.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .truncate()
-                            .px_2()
-                            .text_size(px(tokens::CAPTION))
-                            .text_color(rgb(tokens::MUTED))
-                            .child(if research {
-                                format!("+ 副本当前 · {path}")
-                            } else {
-                                format!("- 当前磁盘 · {path}")
-                            }),
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .border_r_1()
+                            .border_color(rgba(tokens::BORDER_RGBA))
+                            .child(
+                                div()
+                                    .debug_selector(|| "snapshot-diff-current".to_string())
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .truncate()
+                                    .px_2()
+                                    .text_size(px(tokens::CAPTION))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(tokens::TEXT))
+                                    .child(if research {
+                                        format!("+ 副本当前 · {path}")
+                                    } else {
+                                        format!("- 当前磁盘 · {path}")
+                                    }),
+                            ),
                     )
                     .child(
                         div()
-                            .debug_selector(|| "snapshot-diff-snapshot".to_string())
                             .flex_1()
                             .min_w(px(0.))
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .truncate()
-                            .px_2()
-                            .text_size(px(tokens::CAPTION))
-                            .text_color(rgb(tokens::MUTED))
-                            .child(if research {
-                                "− 创建时"
-                            } else {
-                                "+ 项目快照"
-                            }),
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .child(
+                                div()
+                                    .debug_selector(|| "snapshot-diff-snapshot".to_string())
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .overflow_hidden()
+                                    .whitespace_nowrap()
+                                    .truncate()
+                                    .px_2()
+                                    .text_size(px(tokens::CAPTION))
+                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .text_color(rgb(tokens::TEXT))
+                                    .child(if research {
+                                        "− 创建时"
+                                    } else {
+                                        "+ 项目快照"
+                                    }),
+                            ),
                     ),
             )
             .when(truncated, |this| {
@@ -2364,16 +2392,14 @@ where
     };
     let (border, background, color) = if primary && enabled {
         (rgb(fill), rgb(fill), tokens::PANEL)
-    } else {
+    } else if !enabled {
         (
             rgba(tokens::BORDER_RGBA),
-            rgb(tokens::PANEL),
-            if enabled {
-                tokens::TEXT
-            } else {
-                tokens::DISABLED
-            },
+            rgb(tokens::ACCENT_SOFT),
+            tokens::DISABLED,
         )
+    } else {
+        (rgba(tokens::BORDER_RGBA), rgb(tokens::PANEL), tokens::TEXT)
     };
     let button = div()
         .id(selector)
@@ -2399,10 +2425,18 @@ where
         .text_color(rgb(color))
         .child(label);
     if !enabled {
-        return button.into_any_element();
+        return button.aria_description("不可用").into_any_element();
     }
+    let button = button.cursor_pointer();
+    let button = if primary && !danger {
+        button.hover(|style| style.bg(rgb(tokens::ACCENT_HOVER)))
+    } else if primary {
+        button.hover(|style| style.opacity(0.88))
+    } else {
+        button.hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+    };
     let action = super::design::controls::press_button(
-        button.hover(|style| style.opacity(0.88)).cursor_pointer(),
+        button,
         cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
             action(this, window, cx);

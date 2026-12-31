@@ -135,7 +135,10 @@ function Invoke-PrimaryAction([int]$X, [int]$Top, [int]$Bottom) {
                 $pixels = 0
                 for ($dx = -21; $dx -le 21; $dx += 3) {
                     $c = $bitmap.GetPixel([int](($X + $dx) * $scale), [int]($y * $scale))
-                    if ($c.B -gt 125 -and $c.B -gt $c.R + 50 -and $c.G -lt 145) { $pixels++ }
+                    # Primary fill is ACCENT 383A37 or ACCENT_HOVER 20221F.
+                    $accent = ([Math]::Abs([int]$c.R - 0x38) -le 3) -and ([Math]::Abs([int]$c.G - 0x3A) -le 3) -and ([Math]::Abs([int]$c.B - 0x37) -le 3)
+                    $hover = ([Math]::Abs([int]$c.R - 0x20) -le 3) -and ([Math]::Abs([int]$c.G - 0x22) -le 3) -and ([Math]::Abs([int]$c.B - 0x1F) -le 3)
+                    if ($accent -or $hover) { $pixels++ }
                 }
                 if ($pixels -ge 9) { $rows += $y }
             }
@@ -158,16 +161,22 @@ function Assert-SelectionWire([string]$Frame, [bool]$Preview) {
         $covered = 0
         $on = $false
         for ($x = 768; $x -lt 860; $x++) {
-            $blue = $false
+            $ink = $false
             for ($y = 228; $y -le 243; $y++) {
                 $c = $image.GetPixel([int]($x * $scale), [int]($y * $scale))
-                if ($c.B -gt $c.R + 50 -and $c.B -gt $c.G + 28) { $blue = $true; break }
+                # Preview ink renders neutral graphite (6a6b69 on white, edges
+                # 616361). An accepted wire is either that ink or the older blue.
+                $neutral = ($c.R -ge 0x30) -and ($c.R -le 0x87) -and
+                    ($c.G -ge $c.R) -and ($c.G -le $c.R + 4) -and
+                    ($c.B -ge $c.R - 3) -and ($c.B -le $c.R + 1)
+                $blue = ($c.B -gt $c.R + 50) -and ($c.B -gt $c.G + 28)
+                if ($neutral -or ($blue -and -not $Preview)) { $ink = $true; break }
             }
-            if ($blue) {
+            if ($ink) {
                 $covered++
                 if (-not $on) { $runs++ }
             }
-            $on = $blue
+            $on = $ink
         }
         Write-Host "  $Frame margin coverage $covered/92 in $runs runs"
         if ($Preview) {
@@ -184,12 +193,12 @@ function Invoke-SelectionStep($Step) {
     Write-Host "  $($Step.action)"
     switch ($Step.action) {
         'pair' {
-            Invoke-HeronPointer 1580 451
+            Invoke-HeronPointer 1580 408
             foreach ($letter in $Step.receipt.ToCharArray()) { Send-HeronMessage 0x102 ([int]$letter) 1 0 }
             Start-Sleep -Milliseconds 500
-            Invoke-HeronPointer 1590 487
+            Invoke-HeronPointer 1590 444
             Start-Sleep -Milliseconds 550
-            Invoke-HeronPointer 1597 404
+            Invoke-HeronPointer 1597 364
             Start-Sleep -Milliseconds 900
         }
         'approve' {
@@ -302,11 +311,11 @@ try {
         Invoke-HeronPointer 85 248
         Wait-SelectionLayout 'paired-source-title' 1100 60 1257 75 24
         1..3 | ForEach-Object { Invoke-HeronPointer 547 67 }
-        Wait-SelectionLayout 'page-four-algorithm' 398 211 584 219 150
-        Invoke-HeronPointer 647 212 916 340
+        Wait-SelectionLayout 'page-four-algorithm' 398 207 584 219 150
+        Invoke-HeronPointer 647 205 916 333
         Start-Sleep -Milliseconds 450
         Save-HeronFrame '01-draft'
-        Invoke-HeronPointer 900 366
+        Invoke-HeronPointer 900 358
     }
     $start = [Diagnostics.ProcessStartInfo]::new($pythonExe)
     $start.UseShellExecute = $false

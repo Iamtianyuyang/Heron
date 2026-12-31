@@ -146,8 +146,16 @@ fn recovery_status_pdf_open_failure(cx: &mut TestAppContext) {
         app.document.as_ref().unwrap().error.is_some()
     });
     assert!(view.debug_bounds("pdf-open-retry").is_some());
-    assert!(view.debug_bounds("status-message").is_some());
-    assert!(view.debug_bounds("status-summary").is_some());
+    assert!(
+        view.debug_bounds("pdf-error-message").unwrap().bottom()
+            <= view.debug_bounds("pdf-open-retry").unwrap().top()
+    );
+    let message = view.debug_bounds("status-message").expect("status message");
+    let summary = view.debug_bounds("status-summary").expect("status summary");
+    let regions = view.debug_bounds("status-regions").expect("status regions");
+    let links = view.debug_bounds("status-links").expect("status links");
+    assert!(regions.right() < links.left());
+    assert!(message.right() <= summary.left());
     app.update(view, |app, _| {
         let error = app.document.as_ref().unwrap().error.clone().unwrap();
         assert_eq!(app.status.message, error);
@@ -1765,6 +1773,15 @@ fn search_overlay_modes_fit_the_compact_window(cx: &mut TestAppContext) {
             "{selector} escapes bottom"
         );
     }
+    click(cx, "search-mode-open");
+    app.update(cx, |app, cx| {
+        app.set_search_query("zzzz_no_file_243".to_string(), cx)
+    });
+    pump_visual_until(cx, &app, |app| {
+        !app.search_loading && app.search_results.is_empty()
+    });
+    assert!(cx.debug_bounds("search-empty").unwrap().bottom() <= root.bottom());
+    app.update(cx, |app, cx| app.set_search_query(String::new(), cx));
     click(cx, "search-mode-symbols");
     pump_visual_until(cx, &app, |app| {
         app.search_mode == SearchMode::Symbols && !app.search_loading

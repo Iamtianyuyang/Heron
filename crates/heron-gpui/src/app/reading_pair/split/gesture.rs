@@ -7,6 +7,9 @@ pub(super) struct Press {
     grab_offset: Pixels,
     wire: Option<String>,
     reset: bool,
+    /// Base gap when the strip grip started this press; `None` for the seam.
+    pub(super) gap: Option<Pixels>,
+    pub(super) gap_preview: Option<Pixels>,
     pub(super) pane_width: Pixels,
     pub(super) page_offset: Point<Pixels>,
     pub(super) guide: Option<Pixels>,
@@ -74,6 +77,8 @@ impl HeronApp {
             grab_offset,
             wire: wire.map(str::to_owned),
             reset: event.click_count == 2,
+            gap: None,
+            gap_preview: None,
             pane_width,
             page_offset,
             guide: None,
@@ -88,7 +93,34 @@ impl HeronApp {
         cx.notify();
     }
 
+    /// The strip grip reuses [`Self::start_split`] and then marks the press as
+    /// a gap drag: the split ratio keeps its stored center, only the strip
+    /// width changes.
+    pub(super) fn start_gap_split(
+        &mut self,
+        event: &gpui::MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.start_split(event, None, window, cx);
+        let Some(pair) = self.reading_pair.as_mut() else {
+            return;
+        };
+        let base = pair.split.wire_gap;
+        let Some(press) = pair.split.press.as_mut() else {
+            return;
+        };
+        if press.start == event.position {
+            press.gap = Some(base);
+            press.gap_preview = None;
+        }
+    }
+
     fn move_split(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) {
+        let ratio = self
+            .session
+            .as_ref()
+            .map_or(0.5, |session| session.split_layout().ratio);
         let Some(pair) = &mut self.reading_pair else {
             return;
         };
@@ -98,6 +130,22 @@ impl HeronApp {
         if press.moved(position) {
             press.wire = None;
             press.reset = false;
+        }
+        if let Some(base) = press.gap {
+            if press.moved(position) {
+                // The strip grows by twice the pointer travel so both panes give
+                // up the same width and the split center stays put.
+                let preferred = base + (position.x - press.start.x) * 2.;
+                press.gap_preview = Some(layout::manual_gap_for(
+                    pair.split.geometry.width,
+                    pair.split.geometry.paper(ratio),
+                    preferred,
+                    false,
+                    None,
+                ));
+                cx.notify();
+            }
+            return;
         }
         let divider = position.x - press.grab_offset;
         if !press.dragged(position) || press.guide == Some(divider) {
@@ -129,7 +177,7 @@ impl HeronApp {
     fn take_press(&mut self, cx: &mut Context<Self>) -> Option<(Geometry, Press)> {
         let pair = self.reading_pair.as_mut()?;
         let press = pair.split.press.take()?;
-        if press.preview.is_some() {
+        if press.preview.is_some() || press.gap_preview.is_some() {
             pair.anchors.scroll.set_offset(press.page_offset);
             pair.split.paper_width = press.pane_width;
         }
@@ -150,6 +198,31 @@ impl HeronApp {
         let Some((geometry, press)) = self.take_press(cx) else {
             return;
         };
+        if let Some(base) = press.gap {
+            let moved = press.moved(position);
+            let next = moved.then(|| {
+                let ratio = self
+                    .session
+                    .as_ref()
+                    .map_or(0.5, |session| session.split_layout().ratio);
+                layout::manual_gap_for(
+                    geometry.width,
+                    geometry.paper(ratio),
+                    base + (position.x - press.start.x) * 2.,
+                    false,
+                    None,
+                )
+            });
+            if let Some(pair) = self.reading_pair.as_mut() {
+                if moved {
+                    pair.split.gap_width = next;
+                } else if press.reset {
+                    pair.split.gap_width = None;
+                }
+                cx.notify();
+            }
+            return;
+        }
         if press.dragged(position) {
             let Some(session) = &self.session else { return };
             self.save_split(

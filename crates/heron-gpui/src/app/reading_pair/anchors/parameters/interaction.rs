@@ -93,7 +93,7 @@ impl HeronApp {
         if !viewport.contains(&pointer) || offset < px(0.) || editor.dirty() {
             return None;
         }
-        let index = (offset / px(EDITOR_LINE_HEIGHT)).floor() as usize;
+        let index = (offset / px(self.editor_wrap.row_height())).floor() as usize;
         let (_, layout) = self
             .editor_visible_layouts
             .iter()
@@ -230,10 +230,10 @@ impl HeronApp {
         }
         if to_code {
             let row = self.editor_wrap.row_for(range.start);
-            let top = px(EDITOR_TOP_PADDING + row as f32 * EDITOR_LINE_HEIGHT)
+            let top = px(EDITOR_TOP_PADDING + row as f32 * self.editor_wrap.row_height())
                 + self.editor_scroll.offset().y;
             if top < px(0.)
-                || top + px(EDITOR_LINE_HEIGHT) > self.editor_scroll.bounds().size.height
+                || top + px(self.editor_wrap.row_height()) > self.editor_scroll.bounds().size.height
             {
                 self.ensure_editor_line_visible(range.start.line);
                 self.request_source_alignment();

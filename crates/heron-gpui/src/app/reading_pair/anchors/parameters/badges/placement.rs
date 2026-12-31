@@ -1,13 +1,10 @@
 use super::*;
 
 impl Badges {
-    fn code_rows(&mut self, view: Rect) {
+    fn code_rows(&mut self, view: Rect, height: f32) {
         let mut rows = BTreeMap::<Pixels, Vec<usize>>::new();
         for (i, item) in self.endpoints.iter().enumerate() {
-            if !item.paper
-                && item.mark.root.is_some()
-                && item.word.size.height <= px(EDITOR_LINE_HEIGHT)
-            {
+            if !item.paper && item.mark.root.is_some() && item.word.size.height <= px(height) {
                 rows.entry(item.word.top()).or_default().push(i);
             }
         }
@@ -137,8 +134,9 @@ impl Badges {
         cache.view = view;
         cache.obstacles.clone_from(&self.occupied);
         cache.labels.clear();
+        let height = app.editor_wrap.row_height();
         self.paper_groups(app, image, page);
-        self.code_rows(code_view);
+        self.code_rows(code_view, height);
         for target in &mut self.endpoints {
             if target.chip.is_some() {
                 cache.labels.push((target.paper, target.mark, target.chip));
@@ -152,14 +150,16 @@ impl Badges {
             };
             let clear = |rect: Rect| !self.occupied.iter().any(|other| rect.intersects(other));
             let aligned = if !target.paper && target.mark.root.is_some() {
-                layout::gutter(
-                    target.word,
-                    app.editor_scroll.bounds(),
-                    gutter,
-                    width,
-                    clear,
-                )
-                .or_else(|| layout::above_token(target.word, view, width, clear))
+                layout::above_token(target.word, view, width, height, clear).or_else(|| {
+                    layout::gutter(
+                        target.word,
+                        app.editor_scroll.bounds(),
+                        gutter,
+                        width,
+                        height,
+                        clear,
+                    )
+                })
             } else {
                 None
             };

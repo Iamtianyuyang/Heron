@@ -184,6 +184,7 @@ fn flash_navigation_resolves_each_implementation_and_keeps_the_selected_port_lev
             app.assert_source_styles("python");
             let id = "lnk_08_flashattntritonpy_211";
             check_pair(app, id, paper, "code/flash_attn/flash_attn_triton.py", 211);
+            assert_eq!(app.status.message, "第 211–226 行");
             let (area, link, _) = app.page_links().find(|(_, l, _)| l.id == id).unwrap();
             let page = app.paper_page_bounds().unwrap();
             let from =
@@ -317,6 +318,9 @@ fn flash_navigation_resolves_each_implementation_and_keeps_the_selected_port_lev
         pump_visual_until(view, &app, |app| page_loaded(app, *page));
         app.read_with(&*view, |app, _| {
             check_pair(app, id, paper, &code.path, code.start as usize);
+            if id == "lnk_14_softmaxh_169" {
+                assert_eq!(app.status.message, "对应 1 · 第 169–186 行");
+            }
             check_visual_pair(app, id, 1920., 1360.);
         });
         // Reflow the same selection across drawer, docked and full-screen
@@ -715,18 +719,21 @@ fn flash_relation_follows_keyboard_search_and_compact_drawer(cx: &mut TestAppCon
         .debug_bounds("region-reg_online_softmax")
         .expect("active passage in drawer");
     assert!(region.bottom() <= panel.top());
-    for (selector, identifier) in [
+    for (selector, identifier, range_selector) in [
         (
             "relation-lnk_08_flashattntritonpy_211",
             "relation-lnk_08_flashattntritonpy_211-symbol",
+            "relation-lnk_08_flashattntritonpy_211-range",
         ),
         (
             "relation-lnk_09_flashattntritonpy_246",
             "relation-lnk_09_flashattntritonpy_246-symbol",
+            "relation-lnk_09_flashattntritonpy_246-range",
         ),
         (
             "relation-lnk_10_softmaxh_136",
             "relation-lnk_10_softmaxh_136-symbol",
+            "relation-lnk_10_softmaxh_136-range",
         ),
     ] {
         let item = view.debug_bounds(selector).expect(selector);
@@ -736,6 +743,10 @@ fn flash_relation_follows_keyboard_search_and_compact_drawer(cx: &mut TestAppCon
             .expect("an implementation needs a visible function even in the short drawer");
         assert!(symbol.is_contained_within(&item));
         assert!(symbol.size.width >= px(96.));
+        let range = view.debug_bounds(range_selector).expect(range_selector);
+        assert!(range.is_contained_within(&item));
+        assert!(range.bottom() <= symbol.top() + px(1.));
+        assert!(symbol.size.width >= item.size.width - px(24.));
         assert!(
             item.bottom()
                 <= view

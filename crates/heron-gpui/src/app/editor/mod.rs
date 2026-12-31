@@ -50,23 +50,26 @@ impl HeronApp {
         let old_count = self.editor_wrap.row_count(editor.len_lines());
         let old_scroll = self.editor_scroll.offset();
         let cursor = cursor_position_for(editor, self.editor_anchor);
+        let old_pitch = self.editor_wrap.row_height();
         let old_row = self.editor_wrap.row_for(cursor);
         let viewport = self.editor_scroll.bounds();
         let old_height = self.editor_last_bounds.unwrap_or(viewport).size.height;
-        let first =
-            ((f32::from(-old_scroll.y) - EDITOR_TOP_PADDING) / EDITOR_LINE_HEIGHT).floor() as usize;
+        let first = ((f32::from(-old_scroll.y) - EDITOR_TOP_PADDING) / old_pitch).floor() as usize;
         let anchor = self.editor_wrap.row(first).start;
-        let cursor_top =
-            old_scroll.y + px(EDITOR_TOP_PADDING + old_row as f32 * EDITOR_LINE_HEIGHT);
-        let visible = cursor_top < old_height && cursor_top + px(EDITOR_LINE_HEIGHT) > px(0.);
+        let cursor_top = old_scroll.y + px(EDITOR_TOP_PADDING + old_row as f32 * old_pitch);
+        let visible = cursor_top < old_height && cursor_top + px(old_pitch) > px(0.);
         let rewrapped = self
             .editor_wrap
             .refresh(editor, cx.text_system(), font, size, available);
+        // A paired type-size change moves every row without changing the row
+        // count, so the pitch participates in both the anchor shift below and
+        // the repaint decision.
+        let new_pitch = self.editor_wrap.row_height();
         // A parked reading pair must never reposition the writing editor.
         if self.center_view != CenterView::Document
             || !self.align_source_after_layout(cursor, visible)
         {
-            if !rewrapped && old_height == viewport.size.height {
+            if !rewrapped && old_height == viewport.size.height && old_pitch == new_pitch {
                 return;
             }
             if visible
@@ -89,20 +92,21 @@ impl HeronApp {
                         .is_some_and(|old| old.size.width != width)
                 {
                     let new_row = self.editor_wrap.row_for(cursor);
-                    let shift = (new_row as f32 - old_row as f32) * EDITOR_LINE_HEIGHT;
+                    let shift = new_row as f32 * new_pitch - old_row as f32 * old_pitch;
                     self.editor_scroll
                         .set_offset(point(px(0.), (old_scroll.y - px(shift)).min(px(0.))));
                 }
                 self.ensure_editor_line_visible(cursor.line);
             } else {
                 let new_first = self.editor_wrap.row_for(anchor);
-                let shift = (new_first as f32 - first as f32) * EDITOR_LINE_HEIGHT;
+                let shift = new_first as f32 * new_pitch - first as f32 * old_pitch;
                 self.editor_scroll
                     .set_offset(point(px(0.), (old_scroll.y - px(shift)).min(px(0.))));
             }
         }
         if old_count != self.editor_wrap.row_count(editor.len_lines())
             || old_scroll != self.editor_scroll.offset()
+            || old_pitch != new_pitch
         {
             cx.notify();
         }

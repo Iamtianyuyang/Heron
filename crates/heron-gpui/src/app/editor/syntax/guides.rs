@@ -46,14 +46,24 @@ impl Guides {
         self,
         origin: gpui::Point<Pixels>,
         space: Pixels,
+        pitch: Pixels,
         window: &mut Window,
     ) {
+        let scale = window.scale_factor();
+        let width = crate::app::design::tokens::snap_to_pixel(px(1.), scale);
         for index in 0..self.count {
             let active = self.active == Some(index);
-            let color = if active { 0xACC1E3 } else { BORDER };
-            let start = point(origin.x + space * (index * WIDTH) as f32, origin.y);
+            let color = if active {
+                crate::app::design::tokens::DISABLED
+            } else {
+                BORDER
+            };
+            let x = crate::app::design::tokens::snap_to_pixel(
+                origin.x + space * (index * WIDTH) as f32,
+                scale,
+            );
             window.paint_quad(fill(
-                Bounds::new(start, size(px(1.), px(EDITOR_LINE_HEIGHT))),
+                Bounds::new(point(x, origin.y), size(width, pitch)),
                 rgb(color),
             ));
         }

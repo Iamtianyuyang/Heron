@@ -209,13 +209,63 @@ fn tool(
     cx: &mut Context<HeronApp>,
     action: impl Fn(&mut HeronApp, &mut Window, &mut Context<HeronApp>) + 'static,
 ) -> AnyElement {
+    sized_tool(tokens::CAPTION, id, label, active, cx, action)
+}
+fn sized_tool(
+    font_size: f32,
+    id: impl Into<String>,
+    label: impl Into<String>,
+    active: bool,
+    cx: &mut Context<HeronApp>,
+    action: impl Fn(&mut HeronApp, &mut Window, &mut Context<HeronApp>) + 'static,
+) -> AnyElement {
+    let label: String = label.into();
+    tool_button(
+        font_size,
+        id,
+        (label.clone(), label),
+        active,
+        false,
+        cx,
+        action,
+    )
+}
+/// A saved insert's own control. The accessible name states the action, and
+/// `quiet` keeps the compact hairline in the muted paper ink so a reading
+/// insert does not compete with its formula or source text.
+fn insert_option_tool(
+    id: impl Into<String>,
+    label: impl Into<String>,
+    aria: &'static str,
+    quiet: bool,
+    cx: &mut Context<HeronApp>,
+    action: impl Fn(&mut HeronApp, &mut Window, &mut Context<HeronApp>) + 'static,
+) -> AnyElement {
+    tool_button(
+        tokens::CAPTION,
+        id,
+        (label.into(), aria.to_owned()),
+        false,
+        quiet,
+        cx,
+        action,
+    )
+}
+fn tool_button(
+    font_size: f32,
+    id: impl Into<String>,
+    (label, aria): (String, String),
+    active: bool,
+    quiet: bool,
+    cx: &mut Context<HeronApp>,
+    action: impl Fn(&mut HeronApp, &mut Window, &mut Context<HeronApp>) + 'static,
+) -> AnyElement {
     let id = id.into();
-    let label = label.into();
     let button = div()
         .id(SharedString::from(id.clone()))
         .debug_selector(move || id.clone())
         .role(gpui::Role::Button)
-        .aria_label(label.clone())
+        .aria_label(aria)
         .cursor_pointer()
         .flex_none()
         .h(px(26.))
@@ -223,14 +273,26 @@ fn tool(
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(5.))
-        .text_size(px(tokens::CAPTION))
-        .text_color(rgb(if active { tokens::ACCENT } else { TEXT }))
+        .rounded(px(tokens::GRID))
+        .text_size(px(font_size))
+        .text_color(rgb(if active {
+            tokens::ACCENT
+        } else if quiet {
+            tokens::MUTED
+        } else {
+            TEXT
+        }))
         .when(active, |b| {
-            b.bg(rgb(tokens::ACCENT_SOFT))
+            b.bg(rgb(tokens::NAV_SELECTED))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
         })
-        .hover(|b| b.bg(rgba(tokens::HOVER_RGBA)))
+        .hover(move |b| {
+            b.bg(if active {
+                rgb(tokens::ACCENT_SOFT)
+            } else {
+                rgba(tokens::HOVER_RGBA)
+            })
+        })
         .on_mouse_down(MouseButton::Left, |_, w, _| w.prevent_default())
         .child(label);
     design::controls::press_button(
@@ -351,31 +413,46 @@ impl HeronApp {
             cx.stop_propagation()
         }
     }
+    /// Scissors state for the seam shelf, which replaces the toolbar button on
+    /// wide paired PDF splits.
+    pub(in crate::app) fn shelf_cutting(&self) -> bool {
+        self.tex.cutting
+    }
+
+    pub(in crate::app) fn shelf_toggle_cut(&mut self, cx: &mut Context<Self>) {
+        self.toggle_cut(cx);
+    }
+
     pub(super) fn tex_tools(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut bar = div()
             .flex()
             .items_center()
             .gap(px(2.))
             .flex_none()
-            .bg(rgb(tokens::SIDEBAR))
+            .font_weight(gpui::FontWeight::MEDIUM)
+            .bg(gpui::transparent_black())
             .border_1()
-            .border_color(rgba(tokens::BORDER_RGBA))
-            .rounded(px(7.))
+            .border_color(gpui::transparent_black())
+            .rounded(px(tokens::CONTROL_RADIUS))
             .px(px(2.));
         if !self.tex.open && self.document.as_ref().is_some_and(|d| d.pdf.is_some()) {
-            bar = bar.child(tool(
-                "tex-cut",
-                if self.tex.cutting {
-                    "取消剪开"
-                } else {
-                    "剪开"
-                },
-                self.tex.cutting,
-                cx,
-                |a, _, cx| a.toggle_cut(cx),
-            ));
+            if !self.tool_shelf_visible() {
+                bar = bar.child(sized_tool(
+                    self.nav_font,
+                    "tex-cut",
+                    if self.tex.cutting {
+                        "取消剪开"
+                    } else {
+                        "剪开"
+                    },
+                    self.tex.cutting,
+                    cx,
+                    |a, _, cx| a.toggle_cut(cx),
+                ));
+            }
             if self.has_inserts() {
-                bar = bar.child(tool(
+                bar = bar.child(sized_tool(
+                    self.nav_font,
                     "tex-original",
                     if self.tex.hidden {
                         "显示插入内容"
@@ -400,7 +477,8 @@ impl HeronApp {
         if self.tex.open && self.reading_pair.is_some() {
             for (enabled, id, label) in [(false, "tex-stack", "上下"), (true, "tex-three", "三栏")]
             {
-                bar = bar.child(tool(
+                bar = bar.child(sized_tool(
+                    self.nav_font,
                     id,
                     label,
                     self.tex.columns.enabled == enabled,
@@ -418,7 +496,8 @@ impl HeronApp {
                 ))
             }
         }
-        bar.child(tool(
+        bar.child(sized_tool(
+            self.nav_font,
             "tex-writing",
             "LaTeX",
             self.tex.open && self.reading_pair.is_none(),

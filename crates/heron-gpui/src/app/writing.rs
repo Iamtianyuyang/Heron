@@ -2028,25 +2028,25 @@ impl HeronApp {
                 panel.child(content).child(strip).into_any_element()
             } else {
                 start_view(
-                "writing-empty",
-                div()
-                    .when(
-                        ui.drafts_loaded && ui.drafts_error.is_none() && draft_count == 0,
-                        |el| el.debug_selector(|| "writing-drafts-empty".into()),
-                    )
-                    .child(super::design::icons::Icon::Write.draw(32., tokens::MUTED)),
-                if draft_count == 0 {
-                    "新建第一篇草稿"
-                } else {
-                    "选择一篇草稿"
-                },
-                if draft_count == 0 {
-                    "在左侧输入标题并新建草稿，内容会以 Markdown 格式保存在项目的 theory 目录中。"
-                } else {
-                    "从左侧选择草稿，继续编辑或预览。"
-                },
-            )
-            .into_any_element()
+                    "writing-empty",
+                    div()
+                        .when(
+                            ui.drafts_loaded && ui.drafts_error.is_none() && draft_count == 0,
+                            |el| el.debug_selector(|| "writing-drafts-empty".into()),
+                        )
+                        .child(super::design::icons::Icon::Write.draw(20., tokens::MUTED)),
+                    if draft_count == 0 {
+                        "暂无草稿"
+                    } else {
+                        "选择一篇草稿"
+                    },
+                    if draft_count == 0 {
+                        "在左侧输入标题，新草稿将以 Markdown 保存到 theory 目录。"
+                    } else {
+                        "从左侧选择草稿，继续编辑或预览。"
+                    },
+                )
+                .into_any_element()
             };
 
         let page = Workspace::new(document_panel)

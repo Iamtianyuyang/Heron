@@ -575,7 +575,7 @@ fn standalone_endpoints_reopen_connect_both_directions_and_cycle_links(cx: &mut 
 #[test]
 fn frame_wire_color_never_wraps_out_of_range_tones() {
     let muted = crate::app::design::tokens::MUTED;
-    assert_eq!(muted, 0x606775);
+    assert_eq!(muted, 0x60635F);
     assert_eq!(overlay::frame_wire_color(None), muted);
     // 合法档位保持原样：2 = 紫 0x7C3AED。
     assert_eq!(overlay::frame_wire_color(Some(2)), 0x7C3AED);

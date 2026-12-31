@@ -17,11 +17,38 @@ fn jump(t: f32) -> f32 {
     phase * phase * (3. - 2. * phase)
 }
 
+/// A resting chip stays on the paper; an active or jumping one lifts to solid tone.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ChipColors {
+    fill: u32,
+    border: u32,
+    digits: u32,
+    halo: Option<f32>,
+}
+
+fn chip_colors(color: u32, active: bool, amount: f32) -> ChipColors {
+    if active || amount > 0. {
+        ChipColors {
+            fill: color,
+            border: color,
+            digits: 0xffffff,
+            halo: Some(0.10 + 0.10 * amount),
+        }
+    } else {
+        ChipColors {
+            fill: crate::app::design::tokens::PANEL,
+            border: color,
+            digits: color,
+            halo: None,
+        }
+    }
+}
+
 fn highlight(window: &mut Window, word: Rect, color: u32, active: bool, amount: f32) {
     let block = word.size.height > px(28.);
     let ink = gpui::Hsla::from(rgb(color));
-    let opacity = (if active { 0.17 } else { 0.095 }) + amount * 0.14;
-    let thickness = px(if active { 2. } else { 1.25 });
+    let opacity = (if active { 0.17 } else { 0.055 }) + amount * 0.14;
+    let thickness = px(if active { 2. } else { 1. });
     let mut edges = gpui::Edges::default();
     if block {
         edges.left = thickness.min(word.size.width);
@@ -309,6 +336,9 @@ impl Badges {
                 motion::progress(start, cx.background_executor().now(), motion::PARAMETER)
                     .map(|t| (key, paper, jump(t)))
             });
+        // Numbered bindings keep their chips, jumps and highlights, but no
+        // line is painted from a paper number to a code number: the pair of
+        // words is left to the badge itself instead of a parameter wire.
         let mut animating = false;
         for target in self.endpoints {
             let active = hover.or(self.active) == Some(target.mark.key);
@@ -324,23 +354,50 @@ impl Badges {
             let Some(mut rect) = target.chip else {
                 continue;
             };
+            let chip = chip_colors(color, active, amount);
             // Only the drawing moves. The document, pointer target and
             // cached layout remain fixed throughout the acknowledgement.
             rect.origin.y -= px(3.5 * amount);
-            if active || amount > 0. {
+            if let Some(halo) = chip.halo {
                 window.paint_quad(
                     fill(
                         rect.dilate(px(1.5 + amount)),
-                        gpui::Hsla::from(rgb(color)).opacity(0.16 + 0.15 * amount),
+                        gpui::Hsla::from(rgb(color)).opacity(halo),
                     )
-                    .corner_radii(px(12.)),
+                    .corner_radii(px(6.)),
                 );
             }
-            window.paint_quad(fill(rect, rgb(color)).corner_radii(px(8.)));
+            let skinned = entity.read(cx).tool_library[2]
+                .pack
+                .as_ref()
+                .is_some_and(|skin| skin.paint(2, window, rect));
+            if skinned {
+                window.paint_quad(
+                    fill(
+                        rect,
+                        gpui::Hsla::from(rgb(color)).opacity(if active { 0.26 } else { 0.15 }),
+                    )
+                    .border_color(rgb(chip.border))
+                    .border_widths(px(1.))
+                    .corner_radii(px(3.)),
+                );
+            } else {
+                window.paint_quad(
+                    fill(rect, rgb(chip.fill))
+                        .border_color(rgb(chip.border))
+                        .border_widths(px(1.))
+                        .corner_radii(px(4.)),
+                );
+                crate::app::tool_motion::curl(window, rect, 1. - amount.clamp(0., 1.), color);
+            }
             Self::paint_text(
                 rect,
                 target.mark.number.to_string().into(),
-                0xffffff,
+                if skinned {
+                    crate::app::design::tokens::TEXT
+                } else {
+                    chip.digits
+                },
                 window,
                 cx,
             );
@@ -401,10 +458,20 @@ impl Badges {
             underline: None,
             strikethrough: None,
         };
+        let single_digit = label.len() == 1 && label.as_bytes()[0].is_ascii_digit();
+        let text_size = if single_digit {
+            crate::app::design::tokens::CAPTION
+        } else {
+            11.
+        };
         let line = window
             .text_system()
-            .shape_line(label, px(11.), &[run], None);
-        let origin = point(rect.center().x - line.width() * 0.5, rect.top());
+            .shape_line(label, px(text_size), &[run], None);
+        let scale = window.scale_factor();
+        let origin = point(
+            crate::app::design::tokens::snap_to_pixel(rect.center().x - line.width() * 0.5, scale),
+            crate::app::design::tokens::snap_to_pixel(rect.top(), scale),
+        );
         let _ = line.paint(
             origin,
             rect.size.height,
@@ -413,5 +480,34 @@ impl Badges {
             window,
             cx,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resting_chips_sit_on_paper_while_active_and_pulsing_chips_keep_their_tone() {
+        let tone = ink(2);
+        let paper = crate::app::design::tokens::PANEL;
+
+        let resting = chip_colors(tone, false, 0.);
+        assert!(resting.fill == paper);
+        assert!(resting.border == tone);
+        assert!(resting.digits == tone);
+        assert!(resting.halo.is_none());
+
+        let active = chip_colors(tone, true, 0.);
+        assert!(active.fill == tone);
+        assert!(active.border == tone);
+        assert!(active.digits == 0xffffff);
+        assert!(active.halo == Some(0.10));
+
+        let pulsing = chip_colors(tone, false, 0.6);
+        assert!(pulsing.fill == tone);
+        assert!(pulsing.border == tone);
+        assert!(pulsing.digits == 0xffffff);
+        assert!(pulsing.halo == Some(0.10 + 0.10 * 0.6));
     }
 }

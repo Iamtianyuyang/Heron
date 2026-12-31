@@ -21,7 +21,7 @@ impl HeronApp {
             .borrow()
             .get(id)
             .copied()
-            .unwrap_or(0x606775);
+            .unwrap_or(crate::app::design::tokens::MUTED);
         let now = cx.background_executor().now();
         pair.anchors.motion.begin_retract(id, &route, tone, now);
         cx.notify();

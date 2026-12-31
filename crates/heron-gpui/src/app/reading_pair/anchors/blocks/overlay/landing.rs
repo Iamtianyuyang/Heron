@@ -34,7 +34,12 @@ impl Overlay {
 
     /// Place an automatic source dot on a real visual row, including wrapped
     /// rows. Manual dots and frame-to-frame wires have their own coordinates.
-    pub(super) fn land_on_source_rows(&mut self, viewport: Bounds<Pixels>, scroll: Pixels) {
+    pub(super) fn land_on_source_rows(
+        &mut self,
+        viewport: Bounds<Pixels>,
+        scroll: Pixels,
+        height: f32,
+    ) {
         if self.wires.is_empty() || viewport.size.height <= px(12.) {
             return;
         }
@@ -46,7 +51,7 @@ impl Overlay {
             let from = self.ports[wire.paper].center;
             targets[wire.code].push((from, wire.active));
         }
-        let origin = viewport.top() + px(EDITOR_TOP_PADDING + EDITOR_LINE_HEIGHT * 0.5) - scroll;
+        let origin = viewport.top() + px(EDITOR_TOP_PADDING + height * 0.5) - scroll;
         // Reserve fixed positions first. If two multi-row blocks overlap,
         // prefer the row nearest the selected passage for its own endpoint.
         let mut occupied = Vec::new();
@@ -76,13 +81,14 @@ impl Overlay {
                 port.bounds,
                 viewport,
                 origin,
+                height,
                 sources,
                 &occupied,
             );
             if let [(from, _)] = sources.as_slice() {
                 // A source port denotes the whole excerpt. If its closest row
                 // contains the paper height, a horizontal landing is shortest.
-                if (from.y - port.center.y).abs() <= px(EDITOR_LINE_HEIGHT * 0.5)
+                if (from.y - port.center.y).abs() <= px(height * 0.5)
                     && from.y >= viewport.top().max(port.bounds.top()) + px(6.)
                     && from.y <= viewport.bottom().min(port.bounds.bottom()) - px(6.)
                     && !occupied.iter().any(|p| {
@@ -102,10 +108,11 @@ fn closest_row(
     bounds: Bounds<Pixels>,
     viewport: Bounds<Pixels>,
     origin: Pixels,
+    height: f32,
     sources: &[(Point<Pixels>, bool)],
     occupied: &[Point<Pixels>],
 ) -> Pixels {
-    let row = px(EDITOR_LINE_HEIGHT);
+    let row = px(height);
     let top = viewport.top() + px(6.);
     let bottom = viewport.bottom() - px(6.);
     let first = ((bounds.top().max(top) - origin) / row).ceil() as i32;
@@ -147,6 +154,7 @@ mod tests {
                 Bounds::from_corners(at(360., top), at(600., bottom)),
                 viewport,
                 px(-1389.),
+                EDITOR_LINE_HEIGHT,
                 papers,
                 taken,
             )
@@ -159,5 +167,14 @@ mod tests {
         assert_eq!(row(341., 361., one, &[]), px(351.));
         let both = &[(at(200., 211.), false), (at(200., 411.), false)];
         assert_eq!(row(90., 480., both, &[]), px(311.));
+    }
+
+    #[test]
+    fn wider_source_pitch_lands_on_the_paired_row_rhythm() {
+        let viewport = Bounds::from_corners(at(300., 90.), at(900., 610.));
+        let bounds = Bounds::from_corners(at(360., 90.), at(600., 480.));
+        let sources = [(at(180., 308.), true)];
+        let row = closest_row(px(312.), bounds, viewport, px(-1389.), 22., &sources, &[]);
+        assert_eq!(row, px(305.));
     }
 }

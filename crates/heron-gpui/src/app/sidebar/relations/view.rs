@@ -28,18 +28,34 @@ fn heading(text: &'static str, count: usize) -> gpui::Div {
         )
 }
 
+/// The current passage and a linked source line each take a restrained wash so
+/// the two never compete as colored blocks. Both add a slim edge bar, because a
+/// selected state may not be color alone.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Emphasis {
+    None,
+    Primary,
+    Secondary,
+}
+
 fn entry(
     id: String,
     selector: String,
     tip: String,
-    selected: bool,
+    emphasis: Emphasis,
     focused: bool,
 ) -> gpui::Stateful<gpui::Div> {
-    div()
+    let bar = match emphasis {
+        Emphasis::Primary => Some(rgb(ACCENT)),
+        Emphasis::Secondary => Some(rgb(MUTED)),
+        Emphasis::None => None,
+    };
+    let mut item = div()
+        .relative()
         .id(gpui::SharedString::from(id))
         .debug_selector(move || selector.clone())
         .role(gpui::Role::TreeItem)
-        .aria_selected(selected)
+        .aria_selected(emphasis != Emphasis::None)
         .aria_label(tip.clone())
         .tooltip(move |_, cx| cx.new(|_| NavigationTip(tip.clone())).into())
         .flex()
@@ -49,16 +65,31 @@ fn entry(
         .gap(px(8.))
         .text_size(px(tokens::BODY))
         .text_color(rgb(TEXT))
-        .rounded(px(5.))
+        .rounded(px(4.))
         .border_2()
         .border_color(if focused { rgb(ACCENT) } else { rgba(0) })
-        .when(selected, |item| {
-            item.bg(rgb(tokens::NAV_SELECTED)).text_color(rgb(ACCENT))
+        .when(emphasis == Emphasis::Primary, |item| {
+            item.bg(rgb(tokens::ACCENT_SOFT))
         })
-        .when(!selected, |item| {
+        .when(emphasis == Emphasis::Secondary, |item| {
+            item.bg(rgb(tokens::BG))
+        })
+        .when(emphasis == Emphasis::None, |item| {
             item.hover(|s| s.bg(rgba(tokens::HOVER_RGBA)))
-        })
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        });
+    if let Some(bar) = bar {
+        item = item.child(
+            div()
+                .absolute()
+                .left(px(0.))
+                .top(px(9.))
+                .h(px(14.))
+                .w(px(2.))
+                .rounded_full()
+                .bg(bar),
+        );
+    }
+    item.on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
 }
 
 impl HeronApp {
@@ -139,8 +170,8 @@ impl HeronApp {
                     .when(state.rows.is_empty(), |el| {
                         el.child(design::controls::empty_state(
                             "region-empty",
-                            "还没有标记段落",
-                            Some("在论文中框选段落，点「保留为块」。选中源码后点「建代码块」，再拖动圆点把两处连起来。"),
+                            "尚未标记论文段落",
+                            Some("框选论文段落，点「保留为块」。\n选中源码，点「建代码块」。\n拖动圆点连接两处。"),
                         ))
                     })
                     .when(!state.rows.is_empty(), |el| {
@@ -181,10 +212,14 @@ impl HeronApp {
                         .flex()
                         .items_center()
                         .px(px(tokens::SECTION_GAP))
-                        .text_size(px(tokens::CAPTION))
-                        .text_color(rgb(if current { ACCENT } else { MUTED }))
+                        .text_size(px(self.nav_font))
+                        .font_weight(if current {
+                            FontWeight::MEDIUM
+                        } else {
+                            FontWeight::NORMAL
+                        })
+                        .text_color(rgb(MUTED))
                         .child(format!("第 {page} 页"))
-                        .when(current, |label| label.font_weight(FontWeight::SEMIBOLD))
                         .into_any_element(),
                 );
             }
@@ -233,15 +268,23 @@ impl HeronApp {
         } else {
             div()
                 .flex_none()
-                .w(px(8.))
-                .h(px(8.))
+                .w(px(6.))
+                .h(px(6.))
                 .rounded_full()
-                .bg(rgb(color))
+                .when(selected, |dot| dot.bg(rgb(color)))
+                .when(!selected, |dot| {
+                    dot.border_1().border_color(rgba((color << 8) | 0xbf))
+                })
         };
         let cursor = Cursor::Paper(item);
         let focused = self.sidebar.relation_focus.is_focused(window) && state.cursor == cursor;
         let identity = format!("paper-{}-{}-{id}", version.generation, version.revision);
-        let button = entry(identity, format!("region-{id}"), tip, selected, focused)
+        let emphasis = if selected {
+            Emphasis::Primary
+        } else {
+            Emphasis::None
+        };
+        let button = entry(identity, format!("region-{id}"), tip, emphasis, focused)
             .text_size(px(self.nav_font))
             .h(px(tokens::ROW))
             .pl(px(tokens::GRID + passage.depth as f32 * tokens::SECTION_GAP))
@@ -289,7 +332,7 @@ impl HeronApp {
                         .min_w(px(12.))
                         .text_right()
                         .text_size(px(tokens::CAPTION))
-                        .text_color(rgb(if selected { ACCENT } else { MUTED }))
+                        .text_color(rgb(MUTED))
                         .child(if count == 0 {
                             "—".into()
                         } else {

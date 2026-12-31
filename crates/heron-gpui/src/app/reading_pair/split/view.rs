@@ -2,6 +2,26 @@ use super::*;
 use crate::app::design::tokens;
 use layout::RESTORE_WIDTH;
 
+/// Reference pane width where the paired source stops using [`tokens::CODE`].
+const PAIRED_NARROW: f32 = 800.;
+/// Reference pane width that earns the largest paired source type.
+const PAIRED_WIDE: f32 = 1100.;
+/// Largest paired source size.
+const PAIRED_MAX: f32 = 15.;
+/// Half-point ramp so a resize settles instead of jittering.
+const PAIRED_STEP: f32 = 0.5;
+
+/// Maps a reference pane width to the paired source size. The narrower of the
+/// reference and the available source width decides, so an oversized PDF pane
+/// cannot widen type the source column cannot hold. Below 800 DIP the default
+/// 12.5 stays; from 800 to 1100 it ramps in half points to the 15 cap.
+fn paired_code_size_for(reference: f32, available: f32) -> f32 {
+    let width = reference.min(available).max(0.);
+    let ratio = ((width - PAIRED_NARROW) / (PAIRED_WIDE - PAIRED_NARROW)).clamp(0., 1.);
+    let steps = ((ratio * (PAIRED_MAX - tokens::CODE)) / PAIRED_STEP).round();
+    (tokens::CODE + steps * PAIRED_STEP).clamp(tokens::CODE, PAIRED_MAX)
+}
+
 impl HeronApp {
     pub(in crate::app) fn both_panes_visible(&self) -> bool {
         self.reading_pair
@@ -11,6 +31,185 @@ impl HeronApp {
                 .session
                 .as_ref()
                 .is_some_and(|session| session.split_layout().collapsed.is_none())
+    }
+
+    /// Source type for paired reading. Only the document view with a visible
+    /// pair adapts; every other surface keeps [`tokens::CODE`]. The width comes
+    /// from the frame, never from persisted state, and the reference stays the
+    /// fit width so the wheel cannot rewrap the source.
+    pub(in crate::app) fn paired_code_size(&self) -> f32 {
+        if self.center_view != CenterView::Document || !self.both_panes_visible() {
+            return tokens::CODE;
+        }
+        let Some(pair) = self.reading_pair.as_ref() else {
+            return tokens::CODE;
+        };
+        let paper = pair.paper_pane_width();
+        let room = pair.split.geometry.width - paper - pair.split.wire_gap;
+        let available = f32::from(room.max(px(0.)));
+        let reference = if self.tex.open {
+            let Some(width) = self.tex.paired_type_width() else {
+                return tokens::CODE;
+            };
+            width
+        } else {
+            f32::from(crate::app::pdf::zoom::width(paper, 1.))
+        };
+        paired_code_size_for(reference, available)
+    }
+
+    /// The seam shelf only exists on a wide, uncollapsed, paired PDF split
+    /// where two 52 DIP targets fit between the panes. Every other layout keeps
+    /// the toolbar controls, so the same commands are never shown twice.
+    pub(in crate::app) fn tool_shelf_visible(&self) -> bool {
+        self.center_view == CenterView::Document
+            && !self.tex.open
+            && self.both_panes_visible()
+            && self
+                .document
+                .as_ref()
+                .is_some_and(|document| document.pdf.is_some())
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|session| session.stroke_mode() != heron_app::StrokeMode::Hidden)
+            && self
+                .reading_pair
+                .as_ref()
+                .is_some_and(|pair| pair.split.wire_gap >= px(126.))
+    }
+
+    fn shelf_icon(&self, index: usize) -> Option<AnyElement> {
+        let pack = self.tool_library[index].pack.as_ref()?;
+        Some(
+            gpui::img(pack.icons[index].clone())
+                .w(px(46.))
+                .h(px(36.))
+                .object_fit(gpui::ObjectFit::Contain)
+                .into_any_element(),
+        )
+    }
+
+    /// One unboxed shelf at the top of the gap: scissors cut the PDF page and
+    /// the buckle arms the tie gesture. The active command carries a thin
+    /// underline; both keep the pair bar's debug selectors for the E2E checks.
+    pub(in crate::app) fn tool_shelf(
+        &self,
+        paper: gpui::Pixels,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if !self.tool_shelf_visible() {
+            return div().into_any_element();
+        }
+        let cutting = self.shelf_cutting();
+        let (armed, count) = self.tying_shelf_state().unwrap_or((false, 0));
+        let cut_tip = if cutting {
+            "取消剪开"
+        } else {
+            "剪开论文，插入 LaTeX"
+        }
+        .to_string();
+        let tie_tip = if !armed {
+            "扎带 · 逐条点选或竖划多条线".to_string()
+        } else if count >= 2 {
+            format!("点击扎紧 {count} 条线 · Esc 取消")
+        } else {
+            format!("已选 {count} 条 · 再次点选可移除")
+        };
+
+        let cut_fallback = div()
+            .text_size(px(15.))
+            .text_color(gpui::rgb(tokens::MUTED))
+            .child("剪刀")
+            .into_any_element();
+        let tie_fallback = div()
+            .text_size(px(15.))
+            .text_color(gpui::rgb(tokens::MUTED))
+            .child("扎带")
+            .into_any_element();
+
+        let cut = div()
+            .id("desk-shelf-cut")
+            .occlude()
+            .aria_label(cut_tip.clone())
+            .debug_selector(|| "tex-cut".into())
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(52.))
+            .h(px(40.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.prevent_default()
+            })
+            .hover(|style| style.bg(gpui::rgba(tokens::BORDER_RGBA)))
+            .when(cutting, |style| {
+                style.border_b_2().border_color(gpui::rgb(tokens::ACCENT))
+            })
+            .tooltip(move |_, cx| {
+                cx.new(|_| crate::app::sidebar::NavigationTip(cut_tip.clone()))
+                    .into()
+            })
+            .on_click(cx.listener(|app, _, _, cx| app.shelf_toggle_cut(cx)))
+            .child(self.shelf_icon(0).unwrap_or(cut_fallback));
+
+        let mut tie = div()
+            .id("desk-shelf-tie")
+            .occlude()
+            .aria_label(tie_tip.clone())
+            .debug_selector(|| "desk-lines-tie".into())
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(52.))
+            .h(px(40.))
+            .rounded(px(6.))
+            .cursor_pointer()
+            .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                window.prevent_default()
+            })
+            .hover(|style| style.bg(gpui::rgba(tokens::BORDER_RGBA)))
+            .when(armed, |style| {
+                style.border_b_2().border_color(gpui::rgb(tokens::ACCENT))
+            })
+            .tooltip(move |_, cx| {
+                cx.new(|_| crate::app::sidebar::NavigationTip(tie_tip.clone()))
+                    .into()
+            })
+            .on_click(cx.listener(|app, _, _, cx| app.toggle_tying(cx)))
+            .child(self.shelf_icon(1).unwrap_or(tie_fallback));
+        if armed && count > 0 {
+            tie = tie.child(
+                div()
+                    .absolute()
+                    .bottom(px(1.))
+                    .right(px(2.))
+                    .px(px(2.))
+                    .rounded(px(3.))
+                    .bg(gpui::rgb(tokens::PANEL))
+                    .text_size(px(12.))
+                    .font_weight(gpui::FontWeight::BOLD)
+                    .text_color(gpui::rgb(tokens::ACCENT))
+                    .child(count.to_string()),
+            );
+        }
+
+        div()
+            .absolute()
+            .left(paper - px(55.))
+            .top(px(8.))
+            .w(px(106.))
+            .h(px(40.))
+            .occlude()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.))
+            .child(cut)
+            .child(tie)
+            .into_any_element()
     }
 
     pub(in crate::app) fn render_split_workspace(
@@ -51,8 +250,15 @@ impl HeronApp {
         if let Some(widths) = triple {
             columns.paper = widths.pair;
         }
+        let gap = pair.split.gap_for(
+            geometry.width,
+            columns.paper,
+            triple.is_some(),
+            columns.hidden,
+        );
+        pair.split.wire_gap = gap;
         let paper_width = if columns.hidden.is_none() {
-            columns.paper - px(1.)
+            columns.paper - px(1.) - gap * 0.5
         } else {
             columns.paper
         };
@@ -92,6 +298,9 @@ impl HeronApp {
                     .child(self.render_center(window, cx)),
             );
         }
+        if gap > px(0.) {
+            workspace = workspace.child(split.gap_lane(gap, cx));
+        }
         if columns.hidden == Some(CollapsedPane::Source) {
             workspace = workspace.child(split.restore_strip(CollapsedPane::Source, window, cx));
         } else {
@@ -120,14 +329,11 @@ impl HeronApp {
                     .absolute()
                     .size_full(),
                 )
-                .child(split.seam_core(columns.paper, cx));
+                .child(split.seam_core(columns.paper, cx))
+                .child(self.tool_shelf(geometry.left + columns.paper, cx));
         }
         let paper_visible = columns.hidden != Some(CollapsedPane::Paper);
-        let right = if split.inspector == Inspector::Drawer {
-            (geometry.width - px(tokens::INSPECTOR_WIDTH)).max(px(0.))
-        } else {
-            geometry.width
-        };
+        let right = geometry.width;
         let seam = if paper_visible {
             columns.paper
         } else {
@@ -169,9 +375,6 @@ impl HeronApp {
                     .border_color(rgba(tokens::BORDER_RGBA))
                     .bg(rgb(tokens::PANEL))
                     .occlude()
-                    .when(split.inspector == Inspector::Drawer, |panel| {
-                        panel.absolute().right(px(0.)).top(px(0.)).shadow_lg()
-                    })
                     .when_some(self.inspector_stickies(cx), |panel, notes| {
                         panel.child(notes)
                     })
@@ -205,6 +408,111 @@ impl HeronApp {
             );
         }
         workspace.into_any_element()
+    }
+}
+
+impl Split {
+    /// Neutral dotted breathing room between the document and its source. The
+    /// canvas paints faint 1 DIP dots on a 16 DIP grid instead of adding child
+    /// elements per dot, and the thin side rules keep the gap readable as a
+    /// seam. The grip on the right edge adjusts the strip width.
+    fn gap_lane(&self, gap: Pixels, cx: &mut Context<HeronApp>) -> impl IntoElement {
+        let dot = rgba((tokens::BORDER_RGBA & 0xffff_ff00) | 0x66);
+        div()
+            .id("desk-pair-gap")
+            .debug_selector(|| "desk-pair-gap".into())
+            .flex_none()
+            .flex()
+            .h_full()
+            .w(gap)
+            .overflow_hidden()
+            .bg(rgb(0xf8f9f7))
+            .border_l_1()
+            .border_r_1()
+            .border_color(rgba(tokens::BORDER_RGBA))
+            .child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        let step = 16.;
+                        let origin_x = f32::from(bounds.origin.x);
+                        let origin_y = f32::from(bounds.origin.y);
+                        let end_x = origin_x + f32::from(bounds.size.width);
+                        let end_y = origin_y + f32::from(bounds.size.height);
+                        let mut y = origin_y + step * 0.5;
+                        while y < end_y {
+                            let mut x = origin_x + step * 0.5;
+                            while x < end_x {
+                                window.paint_quad(gpui::fill(
+                                    gpui::Bounds {
+                                        origin: gpui::point(px(x), px(y)),
+                                        size: gpui::size(px(1.), px(1.)),
+                                    },
+                                    dot,
+                                ));
+                                x += step;
+                            }
+                            y += step;
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .child(self.gap_grip(cx))
+    }
+
+    /// Small draggable grip on the right edge of the strip. It only claims the
+    /// top 44 DIP, so ports and wires farther down keep their own clicks, and a
+    /// double click restores the automatic width.
+    fn gap_grip(&self, cx: &mut Context<HeronApp>) -> impl IntoElement {
+        div()
+            .id("desk-pair-gap-grip")
+            .debug_selector(|| "desk-pair-gap-grip".into())
+            .role(gpui::Role::Button)
+            .aria_label("调整连线条宽度，双击恢复自动")
+            .group("desk-pair-gap-grip")
+            .absolute()
+            .top(px(0.))
+            .right(px(0.))
+            .w(px(6.))
+            .h(px(44.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_col_resize()
+            .hover(|style| style.bg(rgba((tokens::ACCENT << 8) | 0x22)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|app, event: &gpui::MouseDownEvent, window, cx| {
+                    app.start_gap_split(event, window, cx);
+                }),
+            )
+            .child(
+                div()
+                    .w(px(3.))
+                    .h(px(18.))
+                    .rounded_full()
+                    .bg(rgb(tokens::DISABLED)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .top(px(46.))
+                    .right(px(2.))
+                    .w(px(148.))
+                    .h(px(26.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(tokens::CONTROL_RADIUS))
+                    .bg(rgb(tokens::TEXT))
+                    .text_color(rgb(tokens::PANEL))
+                    .text_size(px(tokens::CAPTION))
+                    .opacity(0.)
+                    .group_hover("desk-pair-gap-grip", |style| style.opacity(1.))
+                    .child("拖动调宽 · 双击恢复"),
+            )
     }
 }
 
@@ -378,6 +686,55 @@ impl Split {
 }
 
 #[cfg(test)]
+mod paired_type_tests {
+    use super::*;
+
+    #[test]
+    fn narrow_reference_keeps_the_default_size() {
+        assert_eq!(paired_code_size_for(0., 2000.), tokens::CODE);
+        assert_eq!(paired_code_size_for(799.9, 2000.), tokens::CODE);
+        assert_eq!(paired_code_size_for(800., 2000.), tokens::CODE);
+    }
+
+    #[test]
+    fn wide_reference_reaches_and_holds_the_cap() {
+        assert_eq!(paired_code_size_for(1100., 5000.), PAIRED_MAX);
+        assert_eq!(paired_code_size_for(1600., 5000.), PAIRED_MAX);
+        assert_eq!(paired_code_size_for(f32::MAX, f32::MAX), PAIRED_MAX);
+    }
+
+    #[test]
+    fn ramp_is_monotonic_and_quantized_to_half_points() {
+        let mut previous = tokens::CODE;
+        let mut width = 0.;
+        while width <= 1600. {
+            let size = paired_code_size_for(width, 4000.);
+            assert!(size >= previous, "{width} regressed");
+            assert!(
+                (tokens::CODE..=PAIRED_MAX).contains(&size),
+                "{size} escaped"
+            );
+            assert!(
+                ((size - tokens::CODE) / PAIRED_STEP % 1.).abs() < f32::EPSILON,
+                "{size} is off the half-point ramp"
+            );
+            previous = size;
+            width += 7.;
+        }
+    }
+
+    #[test]
+    fn available_source_width_wins_over_the_reference() {
+        assert_eq!(paired_code_size_for(1200., 650.), tokens::CODE);
+        assert_eq!(paired_code_size_for(1200., 900.), 13.5);
+        assert_eq!(
+            paired_code_size_for(1200., 900.),
+            paired_code_size_for(900., 2000.)
+        );
+    }
+}
+
+#[cfg(test)]
 mod panel_tests {
     use super::*;
     use crate::app::tests::{click, pump_visual_until, setup_pdf_project};
@@ -422,8 +779,11 @@ mod panel_tests {
             assert_eq!(top, px(tokens::TOPBAR_HEIGHT + tokens::BAR));
             assert_eq!(pdf.top(), top);
             assert_eq!(editor.top(), top);
-            assert_eq!(pdf.right() + px(1.), px(expected));
-            assert_eq!(editor.left(), px(expected));
+            let gap = view.debug_bounds("desk-pair-gap").unwrap();
+            assert_eq!(gap.left(), pdf.right());
+            assert_eq!(editor.left(), gap.right() + px(1.));
+            let midpoint = gap.left() + gap.size.width * 0.5;
+            assert!((divider(view) - midpoint - px(1.)).abs() <= px(1.));
             let panel = view.debug_bounds("desk-pair-inspector");
             assert_eq!(panel.is_some(), inspector);
             if let Some(panel) = panel {
@@ -448,14 +808,14 @@ mod panel_tests {
             assert_eq!(app.editor.as_ref().unwrap().selection(), initial);
         });
         view.simulate_resize(size(px(1366.), px(768.)));
-        assert_eq!(divider(view), px(795.));
+        assert_eq!(divider(view), px(651.));
         assert!(view.debug_bounds("desk-pair-inspector").is_some());
         click(view, "desk-toggle-inspector");
         assert!(view.debug_bounds("desk-pair-inspector").is_none());
         click(view, "desk-toggle-inspector");
         let drawer = view.debug_bounds("desk-pair-inspector").unwrap();
         let under = view.debug_bounds("editor-scroll").unwrap();
-        assert!(under.contains(&drawer.center()));
+        assert!(under.right() <= drawer.left());
         view.simulate_click(drawer.center(), gpui::Modifiers::none());
         view.run_until_parked();
         app.update_in(view, |app, window, _| {

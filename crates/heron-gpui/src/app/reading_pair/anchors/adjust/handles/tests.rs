@@ -207,13 +207,13 @@ fn selected_pair_shows_persistent_controls_until_selection_clears(cx: &mut TestA
                 .find(|quad| {
                     quad.bounds.contains(&bounds.center().scale(scale))
                         && quad.content_mask.bounds.contains(&stripe)
-                        && quad.border_color == gpui::Hsla::from(rgb(color))
+                        && quad.border_color == gpui::Hsla::from(rgba((color << 8) | 0xda))
                 })
                 .expect("missing linked region");
             assert_eq!(quad.border_widths.left, px(2.).scale(scale));
-            assert_eq!(quad.border_widths.top, px(0.).scale(scale));
-            assert_eq!(quad.border_widths.right, px(0.).scale(scale));
-            assert_eq!(quad.border_widths.bottom, px(0.).scale(scale));
+            assert_eq!(quad.border_widths.top, px(1.).scale(scale));
+            assert_eq!(quad.border_widths.right, px(1.).scale(scale));
+            assert_eq!(quad.border_widths.bottom, px(1.).scale(scale));
         }
     });
     for position in [frame.center(), point(grip.x - px(18.), grip.y), grip] {

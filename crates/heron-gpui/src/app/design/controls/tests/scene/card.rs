@@ -6,7 +6,7 @@ use super::{Commands, Desk};
 fn assert_surface(scene: &Commands, scale: f32, top: f32) -> Bounds<Pixels> {
     let surface = Bounds::new(point(px(0.), px(top)), size(px(180.), px(56.)));
     assert!(scene.quads.iter().any(|quad| {
-        quad.background == Background::from(rgb(0xFCFDFE))
+        quad.background == Background::from(rgb(crate::app::design::tokens::SHEET))
             && quad.bounds == surface.scale(scale)
             && quad
                 .content_mask

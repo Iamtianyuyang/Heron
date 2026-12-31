@@ -373,7 +373,11 @@ impl HeronApp {
             .overflow_hidden()
             .when_some(triple, |b, t| b.flex_none().w(t.source).h_full())
             .when(triple.is_none(), |b| b.flex_1().w_full())
-            .child(d.field.view("LaTeX 手稿", tokens::CODE, tokens::CODE_LINE));
+            .child(d.field.view(
+                "LaTeX 手稿",
+                self.paired_code_size(),
+                tokens::source_leading(self.paired_code_size()),
+            ));
         let mut body = div()
             .flex()
             .flex_1()
@@ -399,7 +403,23 @@ impl HeronApp {
                 p.w_full().border_t_1().border_color(rgb(BORDER))
             });
         if let Some(e) = &self.tex.error {
-            preview = preview.child(row().text_color(rgb(tokens::DANGER)).child(e.clone()))
+            preview = preview.child(
+                div()
+                    .flex_none()
+                    .min_w(px(0.))
+                    .id("tex-error")
+                    .w_full()
+                    .max_h(px(3. * tokens::ROW))
+                    .overflow_y_scroll()
+                    .bg(rgb(tokens::DANGER_SOFT))
+                    .border_l_2()
+                    .border_color(rgb(tokens::DANGER))
+                    .px(px(tokens::GRID * 2.))
+                    .py(px(tokens::GRID))
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(tokens::DANGER))
+                    .child(div().w_full().child(e.clone())),
+            )
         }
         if let Some(p) = &self.tex.preview {
             let count = p.pdf.page_count();
@@ -469,11 +489,18 @@ impl HeronApp {
                     row()
                         .flex_wrap()
                         .bg(rgb(tokens::SIDEBAR))
-                        .child(if stale {
-                            "PDF 已过期"
-                        } else {
-                            "PDF · 点击回源"
-                        })
+                        .child(
+                            div()
+                                .when(stale, |d| {
+                                    d.text_color(rgb(tokens::WARN))
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                })
+                                .child(if stale {
+                                    "PDF 已过期，请重新编译"
+                                } else {
+                                    "PDF · 点击回源"
+                                }),
+                        )
                         .child(tool("tex-sync", "定位选区", false, cx, |a, _, cx| {
                             a.navigate_tex(0, None, true, cx)
                         }))
@@ -546,21 +573,28 @@ impl HeronApp {
                     row()
                         .flex_wrap()
                         .bg(rgb(tokens::SIDEBAR))
-                        .child("单文件预览 · 仅编译可信手稿，使用本机 TeX"),
+                        .child("本机 TeX · 仅编译可信的单文件手稿"),
                 )
                 .when(triple.is_some(), |b| {
                     b.child(
                         div()
                             .flex_1()
-                            .flex()
-                            .items_center()
-                            .justify_center()
+                            .min_h(px(0.))
+                            .p(px(tokens::PAGE_PAD))
                             .text_size(px(tokens::CAPTION))
                             .text_color(rgb(MUTED))
                             .child(if self.tex.running {
-                                "正在编译…"
+                                crate::app::design::motion::appear(
+                                    div().id("tex-preview-running").child("正在编译…"),
+                                    "tex-preview-running-fade",
+                                    cx,
+                                )
                             } else {
-                                "编译后在这里查看 PDF"
+                                crate::app::design::motion::appear(
+                                    div().id("tex-preview-empty").child("编译后在这里查看 PDF"),
+                                    "tex-preview-empty-fade",
+                                    cx,
+                                )
                             }),
                     )
                 })

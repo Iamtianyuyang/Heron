@@ -450,9 +450,10 @@ impl HeronApp {
                 .filter(|c| c.line + 1 == line as usize)
             {
                 let height = self.editor_scroll.bounds().size.height;
+                let pitch = self.editor_wrap.row_height();
                 let row = self.editor_wrap.row_for(cursor);
-                let y = px(tokens::CODE_TOP_PAD + row as f32 * tokens::CODE_LINE);
-                let inset = (height * 0.2).min(px(tokens::CODE_LINE * 7.));
+                let y = px(tokens::CODE_TOP_PAD + row as f32 * pitch);
+                let inset = (height * 0.2).min(px(pitch * 7.));
                 let visible = y + self.editor_scroll.offset().y;
                 if height > px(0.) && (visible < inset || visible > height * 0.48) {
                     self.editor_scroll
@@ -1137,7 +1138,7 @@ impl HeronApp {
                                 .whitespace_nowrap()
                                 .truncate()
                                 .font_family(code_font())
-                                .text_size(px(tokens::CODE))
+                                .text_size(px(this.nav_font))
                                 .font_weight(gpui::FontWeight::MEDIUM)
                                 .text_color(rgb(if active || selected_row { ACCENT } else { TEXT }))
                                 .child(symbol.name),
@@ -1148,7 +1149,7 @@ impl HeronApp {
                                 .min_w(px(24.))
                                 .text_right()
                                 .font_family(code_font())
-                                .text_size(px(tokens::CAPTION))
+                                .text_size(px((this.nav_font - 1.).max(11.)))
                                 .text_color(rgb(if active { ACCENT } else { MUTED }))
                                 .child(format!("L{}", symbol.line)),
                         );
