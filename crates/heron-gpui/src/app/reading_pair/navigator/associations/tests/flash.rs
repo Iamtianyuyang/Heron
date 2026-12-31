@@ -175,10 +175,20 @@ fn flash_navigation_resolves_each_implementation_and_keeps_the_selected_port_lev
         let split = view.debug_bounds("desk-split").unwrap();
         let navigation = view.debug_bounds("desk-navigation-heading").unwrap();
         let pdf = view.debug_bounds("pdf-scroll").unwrap();
+        let source = view.debug_bounds("editor-scroll").unwrap();
+        let gap = app.read_with(&*view, |app, _| {
+            app.reading_pair.as_ref().unwrap().split.wire_gap
+        });
+        let lane = pdf.right() + px(1.);
         assert!(
-            (seam.center().x - split.center().x).abs() <= px(1.),
-            "{width} {seam:?} {split:?}"
+            (split.center().x - (lane + gap * 0.5)).abs() <= px(1.),
+            "{width} {seam:?} {split:?} gap {gap:?}"
         );
+        assert!(
+            (source.left() - lane - gap).abs() <= px(1.),
+            "{width} {source:?} {pdf:?} gap {gap:?}"
+        );
+        assert!((seam.center().x - source.left()).abs() <= px(1.));
         assert_eq!(navigation.right(), pdf.left());
         app.read_with(&*view, |app, _| {
             app.assert_source_styles("python");
@@ -396,8 +406,11 @@ fn check_wire(app: &HeronApp, id: &str, width: f32, height: f32) {
 }
 
 #[track_caller]
-fn check_headings(view: &mut VisualTestContext) {
+fn check_headings(app: &gpui::Entity<HeronApp>, view: &mut VisualTestContext) {
     view.run_until_parked();
+    let gap = app.read_with(&*view, |app, _| {
+        app.reading_pair.as_ref().unwrap().split.wire_gap
+    });
     let heading = view.debug_bounds("desk-navigation-heading");
     let mut bounds = |id| {
         view.debug_bounds(id)
@@ -410,12 +423,17 @@ fn check_headings(view: &mut VisualTestContext) {
     let lines = bounds("desk-route-lines");
     let label = bounds("desk-route-file");
     let root = bounds("heron-root");
+    let lane = paper.right() + px(1.);
+    // The divider rides the middle of the wire gap between the two panes.
     assert!(
-        (seam.center().x - split.center().x).abs() <= px(1.),
-        "marker {seam:?} divider {split:?} in {root:?}"
+        (split.center().x - (lane + gap * 0.5)).abs() <= px(1.),
+        "marker {seam:?} divider {split:?} gap {gap:?} in {root:?}"
     );
     assert!((seam.center().x - source.left()).abs() <= px(1.));
-    assert_eq!(paper.right() + px(1.), source.left());
+    assert!(
+        (source.left() - lane - gap).abs() <= px(1.),
+        "pane seam {paper:?} {source:?} gap {gap:?}"
+    );
     if let Some(navigation) = heading {
         assert_eq!(navigation.right(), paper.left());
     }
@@ -425,7 +443,9 @@ fn check_headings(view: &mut VisualTestContext) {
         "{label:?}"
     );
     assert!(label.right() <= lines.left());
-    if source.size.width >= px(448.) {
+    // Wide headers keep both identifiers; on the narrow tier the seam keeps
+    // its reserved title width and the symbol truncates away instead.
+    if source.size.width >= px(560.) {
         let function = bounds("desk-route-symbol");
         assert!(label.right() <= function.left());
         assert!(
@@ -594,7 +614,16 @@ fn flash_simultaneous_targets_share_the_viewport_without_hiding_the_first_line(
             .sum::<f32>();
         eprintln!("sibling length={length:.1} first={first:?} viewport={origin:?}");
         assert!(first >= origin + px(EDITOR_LINE_HEIGHT - 1.));
-        assert!(length < 600.);
+        let direct = {
+            let d = points[64] - points[0];
+            f32::from(d.x).hypot(f32::from(d.y))
+        };
+        // The sibling branch leaves room for the selected one by staying a
+        // direct path, so it may not be much longer than its own endpoints.
+        assert!(
+            length <= direct * 1.1,
+            "sibling branch detours: {length:.1} over {direct:.1}"
+        );
     });
 }
 
@@ -615,13 +644,14 @@ fn flash_headers_track_both_drags_panels_and_window_sizes(cx: &mut TestAppContex
         (1920., 1080.),
     ] {
         view.simulate_resize(size(px(width), px(height)));
-        check_headings(view);
+        check_headings(&app, view);
         if width == 960. {
             let file = view.debug_bounds("desk-route-file").unwrap();
-            let symbol = view.debug_bounds("desk-route-symbol").unwrap();
-            // The narrow header still has room for one useful identifier.
+            let range = view.debug_bounds("desk-route-lines").unwrap();
+            // The narrow header keeps the file and the line range readable; the
+            // symbol needs width the seam does not hand back at this tier.
             assert!(file.size.width >= px(68.), "{file:?}");
-            assert!(symbol.size.width >= px(124.), "{symbol:?} {file:?}");
+            assert!(range.size.width >= px(48.), "{range:?} {file:?}");
         }
     }
     app.update_in(view, |app, window, cx| {
@@ -647,7 +677,7 @@ fn flash_headers_track_both_drags_panels_and_window_sizes(cx: &mut TestAppContex
         view.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
         view.simulate_mouse_move(to, MouseButton::Left, Modifiers::none());
         view.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
-        check_headings(view);
+        check_headings(&app, view);
         assert!((view.debug_bounds("desk-split").unwrap().center().x - to.x).abs() <= px(2.));
     }
     for button in [
@@ -657,7 +687,7 @@ fn flash_headers_track_both_drags_panels_and_window_sizes(cx: &mut TestAppContex
         "desk-associations",
     ] {
         click(view, button);
-        check_headings(view);
+        check_headings(&app, view);
     }
 }
 

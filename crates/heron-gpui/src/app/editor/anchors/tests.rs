@@ -200,7 +200,10 @@ fn opening_the_inspector_keeps_the_visible_source_row_in_place(cx: &mut TestAppC
     let fixture = setup_project();
     let project = fixture.project.clone();
     let data = fixture.data.clone();
-    let long_line = format!("# {}\n", "value ".repeat(29));
+    // One unbreakable token per line: wrap rows follow the pane width, so a
+    // narrower source column really adds rows and the reflow check below is
+    // not satisfied by word-wrap quantisation.
+    let long_line = format!("# {}\n", "x".repeat(2000));
     let source = format!(
         "{}target()\n{}",
         long_line.repeat(32),

@@ -44,6 +44,34 @@ fn revision(app: &HeronApp) -> u64 {
     app.session.as_ref().unwrap().state().registry_revision
 }
 
+/// The move grip the app paints for this frame, wherever placement put it.
+fn grip_at(app: &Entity<HeronApp>, view: &VisualTestContext, area: &PageArea) -> Point<Pixels> {
+    app.read_with(view, |app, _| {
+        let layout = app
+            .reading_pair
+            .as_ref()
+            .unwrap()
+            .anchors
+            .layout
+            .get()
+            .unwrap();
+        super::geometry::Handle::controls(app, screen_of(app, area), layout)[0]
+            .1
+            .center()
+    })
+}
+
+fn screen_of(app: &HeronApp, area: &PageArea) -> Bounds<Pixels> {
+    app.reading_pair
+        .as_ref()
+        .unwrap()
+        .anchors
+        .layout
+        .get()
+        .unwrap()
+        .area(area)
+}
+
 fn nested_frames<'a>(
     cx: &'a mut TestAppContext,
     fixture: &Fixture,
@@ -191,7 +219,6 @@ fn nested_box_drag_preview_cancel_commit_and_history(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view) = nested_frames(cx, &fixture);
     let page = view.debug_bounds("pdf-page").unwrap();
-    let origin = page.origin;
     let (original, initial) = app.read_with(&*view, |app, _| {
         let boxes = boxes(app);
         let file = &app.session.as_ref().unwrap().registry().file;
@@ -206,20 +233,24 @@ fn nested_box_drag_preview_cancel_commit_and_history(cx: &mut TestAppContext) {
         }
         (boxes, revision(app))
     });
+    // The page reflows with the window, so every press comes from the frames
+    // this document actually draws instead of absolute page points.
+    let frame = |index: usize| app.read_with(&*view, |app, _| screen_of(app, &original[index].1));
+    let frames = [frame(0), frame(1), frame(2)];
     for (index, position) in [
-        (0, at(135., 165.)),
-        (2, at(244., 195.)),
-        (0, at(134., 190.)),
+        (0, frames[0].origin + at(15., 30.)),
+        (2, frames[2].center()),
+        (0, frames[0].origin + at(15., 130.)),
     ] {
-        view.simulate_click(origin + position, Modifiers::none());
+        view.simulate_click(position, Modifiers::none());
         view.run_until_parked();
         app.read_with(&*view, |app, _| {
             assert_eq!(app.selected_region.as_ref(), Some(&original[index].0))
         });
     }
-    let grip = origin + at(255., 107.);
-    let destination = grip + at(40., 65.);
-    drag(view, grip, destination);
+    let handle = grip_at(&app, view, &original[0].1);
+    let destination = handle + at(40., 65.);
+    drag(view, handle, destination);
     let preview = app.read_with(&*view, |app, _| {
         let updated = boxes(app);
         let file = &app.session.as_ref().unwrap().registry().file;
@@ -247,7 +278,7 @@ fn nested_box_drag_preview_cancel_commit_and_history(cx: &mut TestAppContext) {
         assert_eq!(revision(app), initial);
         assert!(app.status.tone == Tone::PaperCancelled);
     });
-    drag(view, grip, destination);
+    drag(view, handle, destination);
     app.read_with(&*view, |app, _| {
         assert!(app.frame_drag().is_some());
         assert!(app.status.tone == Tone::Info);
@@ -263,8 +294,10 @@ fn nested_box_drag_preview_cancel_commit_and_history(cx: &mut TestAppContext) {
     app.read_with(&*view, |app, _| assert_eq!(boxes(app), original));
     click(view, "btn-redo");
     app.read_with(&*view, |app, _| assert_eq!(boxes(app), preview));
-    let corner = origin + at(160., 180.);
-    let inner = origin + at(265., 255.);
+    let corner = app
+        .read_with(&*view, |app, _| screen_of(app, &preview[0].1))
+        .origin;
+    let inner = corner + at(105., 75.);
     drag(view, corner, inner);
     release(view, inner);
     pump_visual_until(view, &app, |app| !app.paper_box_active());
@@ -279,11 +312,15 @@ fn nested_box_drag_preview_cancel_commit_and_history(cx: &mut TestAppContext) {
         assert_eq!(resized[0].1.right, preview[0].1.right);
         assert_eq!(resized[1..], preview[1..]);
     });
-    view.simulate_click(origin + at(275., 253.), Modifiers::none());
+    let inner = app.read_with(&*view, |app, _| screen_of(app, &preview[2].1));
+    view.simulate_click(inner.center(), Modifiers::none());
     view.run_until_parked();
-    let grip = origin + at(295., 227.);
-    let end = origin + at(1700., 900.);
-    drag(view, grip, end);
+    let handle = grip_at(&app, view, &preview[2].1);
+    let end = app.read_with(&*view, |app, _| {
+        let parent = screen_of(app, &preview[1].1);
+        point(parent.right() + px(120.), parent.bottom() + px(120.))
+    });
+    drag(view, handle, end);
     app.read_with(&*view, |app, _| {
         let moved = boxes(app);
         assert_eq!(moved[2].1.right, moved[1].1.right);

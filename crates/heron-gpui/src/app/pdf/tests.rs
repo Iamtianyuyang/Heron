@@ -135,15 +135,19 @@ fn raster_follows_the_paired_page_width(cx: &mut TestAppContext) {
     click(cx, "desk-edit-source");
     assert!(cx.debug_bounds("desk-pair-inspector").is_none());
     click(cx, "desk-toggle-inspector");
-    for (width, toggle) in [
-        (671., "desk-toggle-sidebar"),
-        (783., "desk-toggle-inspector"),
-    ] {
+    for toggle in ["desk-toggle-sidebar", "desk-toggle-inspector"] {
         pump_visual_until(cx, &app, |app| {
             let pdf = app.document.as_ref().unwrap().pdf.as_ref().unwrap();
             pdf.rendering.is_none() && pdf.raster_width.is_some()
         });
-        assert_eq!(cx.debug_bounds("pdf-page").unwrap().size.width, px(width));
+        let paper = app.read_with(&*cx, |app, _| {
+            f32::from(app.reading_pair.as_ref().unwrap().paper_pane_width())
+        });
+        let width = f32::from(cx.debug_bounds("pdf-page").unwrap().size.width);
+        assert!(
+            (width - (paper - 2. * crate::app::design::tokens::PAGE_PAD)).abs() <= 2.,
+            "page {width}px must fill the {paper}px paper pane"
+        );
         app.read_with(&*cx, |app, _| {
             let pdf = app.document.as_ref().unwrap().pdf.as_ref().unwrap();
             assert!((pdf.pages[&0].size(0).width.0 as f32 - width * 2.).abs() <= 1.);
@@ -156,7 +160,13 @@ fn raster_follows_the_paired_page_width(cx: &mut TestAppContext) {
     });
     let page = cx.debug_bounds("pdf-page").unwrap();
     let width = f32::from(page.size.width);
-    assert!((width - 927.).abs() <= 1., "paired page width {width}");
+    let paper = app.read_with(&*cx, |app, _| {
+        f32::from(app.reading_pair.as_ref().unwrap().paper_pane_width())
+    });
+    assert!(
+        (width - (paper - 2. * crate::app::design::tokens::PAGE_PAD)).abs() <= 2.,
+        "paired page {width}px must fill the {paper}px paper pane"
+    );
     app.read_with(&*cx, |app, _| {
         let pdf = app.document.as_ref().unwrap().pdf.as_ref().unwrap();
         let pixels = pdf.pages[&0].size(0).width.0;

@@ -556,6 +556,14 @@ fn side_by_side_frames_to_one_code_line_keep_separate_gutter_lanes(cx: &mut Test
         gap >= px(5.5) && gap <= px(8.5),
         "lane gap after scroll {gap:?}"
     );
+    // The scroll moved the frames with the page, so the lanes must clear the
+    // frames as they are now, not where they were before the scroll.
+    let frames = app.read_with(&*view, |app, _| {
+        [
+            frame_bounds(app, &left).inset(px(1.5)),
+            frame_bounds(app, &right).inset(px(1.5)),
+        ]
+    });
     for point in a.iter().chain(b.iter()) {
         assert!(!frames[0].contains(point) && !frames[1].contains(point));
     }

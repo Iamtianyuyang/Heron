@@ -37,7 +37,15 @@ fn ddpm_manual_note_and_shifted_move_target_survive_reopen(cx: &mut TestAppConte
     let (app, view, _) = paired(cx, &fixture);
     click(view, "desk-toggle-sidebar");
     let page = view.debug_bounds("pdf-page").unwrap();
-    assert_eq!(page.size.width, px(927.));
+    let paper = app.read_with(&*view, |app, _| {
+        f32::from(app.reading_pair.as_ref().unwrap().paper_pane_width())
+    });
+    assert!(
+        (f32::from(page.size.width) - (paper - 2. * crate::app::design::tokens::PAGE_PAD)).abs()
+            <= 2.,
+        "page {}px must fill the {paper}px paper pane",
+        f32::from(page.size.width)
+    );
     let start = page.origin + point(px(464.), px(121.));
     let end = start + point(px(306.), px(150.));
     view.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
@@ -67,7 +75,15 @@ fn ddpm_manual_note_and_shifted_move_target_survive_reopen(cx: &mut TestAppConte
     pump_visual_until(view, &app, |app| page_loaded(app, 0));
     assert!(view.debug_bounds("desk-pair-inspector").is_none());
     let page = view.debug_bounds("pdf-page").unwrap();
-    assert_eq!(page.size.width, px(927.));
+    let paper = app.read_with(&*view, |app, _| {
+        f32::from(app.reading_pair.as_ref().unwrap().paper_pane_width())
+    });
+    assert!(
+        (f32::from(page.size.width) - (paper - 2. * crate::app::design::tokens::PAGE_PAD)).abs()
+            <= 2.,
+        "page {}px must fill the {paper}px paper pane",
+        f32::from(page.size.width)
+    );
     let restored = view.debug_bounds(card).unwrap();
     assert_eq!(restored, saved);
     app.read_with(&*view, |app, _| {
@@ -93,7 +109,16 @@ fn ddpm_manual_note_and_shifted_move_target_survive_reopen(cx: &mut TestAppConte
     view.run_until_parked();
     click(view, "desk-toggle-inspector");
     let docked = view.debug_bounds("pdf-page").unwrap();
-    assert_eq!(docked.size.width, px(783.));
+    let docked_paper = app.read_with(&*view, |app, _| {
+        f32::from(app.reading_pair.as_ref().unwrap().paper_pane_width())
+    });
+    assert!(
+        (f32::from(docked.size.width) - (docked_paper - 2. * crate::app::design::tokens::PAGE_PAD))
+            .abs()
+            <= 2.,
+        "docked page {}px must fill the {docked_paper}px paper pane",
+        f32::from(docked.size.width)
+    );
     assert!(view.debug_bounds("desk-pair-inspector").is_some());
     let docked_card = view.debug_bounds(card).unwrap();
     assert!(docked_card.size.height <= saved.size.height);

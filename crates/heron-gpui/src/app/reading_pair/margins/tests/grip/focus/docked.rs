@@ -35,18 +35,36 @@ fn docked_inspector_keeps_the_note_and_shifted_frame_grip_across_reopen(cx: &mut
     };
     let saved = app.read_with(&*view, state);
     assert_eq!(saved.2, 5);
-    let probe = |app: &Entity<HeronApp>, view: &mut VisualTestContext, width: f32| {
+    let probe = |app: &Entity<HeronApp>, view: &mut VisualTestContext| {
         assert!(view.debug_bounds("desk-pair-inspector").is_some());
         let page = view.debug_bounds("pdf-page").unwrap();
-        assert_eq!(page.size.width, px(width));
+        let paper = app.read_with(&*view, |app, _| {
+            f32::from(app.reading_pair.as_ref().unwrap().paper_pane_width())
+        });
+        assert!(
+            (f32::from(page.size.width) - (paper - 2. * crate::app::design::tokens::PAGE_PAD))
+                .abs()
+                <= 2.,
+            "page {}px must fill the {paper}px paper pane",
+            f32::from(page.size.width)
+        );
         assert_eq!(app.read_with(&*view, state), saved);
         let note = view.debug_bounds(card).unwrap();
         let origin = layout::saved_origin(&saved.1);
         assert!((note.left() - page.left() - page.size.width * origin.x).abs() <= px(1.));
         assert!((note.top() - page.top() - page.size.height * origin.y).abs() <= px(1.));
         let frame = layout::frame(page, &saved.0);
-        let y = frame.top() - px(8.);
-        assert!(note.contains(&point(frame.center().x, y)));
+        // 笔记卡宽度随页面收窄而变窄，不能再用「覆盖 frame 中心」来判定；
+        // 语义是「卡片左缘对齐 frame 左缘，垂直跨度从 frame 上方 32px 到其顶边下方 8px」。
+        let band = frame.top() - px(8.);
+        assert!(
+            (note.left() - frame.left()).abs() <= px(1.),
+            "note {note:?}"
+        );
+        assert!(
+            note.top() <= band && band < note.bottom(),
+            "note {note:?} must sit over the frame top band {frame:?}"
+        );
         let moved = begin_drag(view, card);
         app.read_with(&*view, |app, _| {
             assert!(app.reading_pair.as_ref().unwrap().margins.dragging());
@@ -75,9 +93,9 @@ fn docked_inspector_keeps_the_note_and_shifted_frame_grip_across_reopen(cx: &mut
         assert_eq!(view.debug_bounds(card), Some(note));
         note
     };
-    let both = probe(&app, view, 671.);
+    let both = probe(&app, view);
     click(view, "desk-toggle-sidebar");
-    let right = probe(&app, view, 783.);
+    let right = probe(&app, view);
     app.update_in(view, |app, _, _| {
         app.session.take().unwrap().close().unwrap()
     });
@@ -87,9 +105,18 @@ fn docked_inspector_keeps_the_note_and_shifted_frame_grip_across_reopen(cx: &mut
     view.simulate_resize(size(px(1920.), px(1080.)));
     pump_visual_until(view, &app, |app| page_loaded(app, 0));
     assert!(view.debug_bounds("desk-pair-inspector").is_none());
-    assert_eq!(view.debug_bounds("pdf-page").unwrap().size.width, px(927.));
+    let page = view.debug_bounds("pdf-page").unwrap();
+    let paper = app.read_with(&*view, |app, _| {
+        f32::from(app.reading_pair.as_ref().unwrap().paper_pane_width())
+    });
+    assert!(
+        (f32::from(page.size.width) - (paper - 2. * crate::app::design::tokens::PAGE_PAD)).abs()
+            <= 2.,
+        "page {}px must fill the {paper}px paper pane",
+        f32::from(page.size.width)
+    );
     click(view, "desk-toggle-inspector");
-    assert_eq!(probe(&app, view, 783.), right);
+    assert_eq!(probe(&app, view), right);
     click(view, "desk-toggle-sidebar");
-    assert_eq!(probe(&app, view, 671.), both);
+    assert_eq!(probe(&app, view), both);
 }

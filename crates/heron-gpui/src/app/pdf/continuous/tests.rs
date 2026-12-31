@@ -37,12 +37,23 @@ fn neighboring_rasters_keep_their_origins_on_click_and_reverse_scroll(cx: &mut T
     app.update_in(view, |app, _, cx| app.go_to_pdf_page(3, cx));
     pump_visual_until(view, &app, |app| page_loaded(app, 3));
     let original = view.debug_bounds("pdf-page").unwrap();
-    assert_eq!(original.size.width, px(927.));
-    wheel(view, 0., -610.);
+    let paper = app.read_with(&*view, |app, _| {
+        f32::from(app.reading_pair.as_ref().unwrap().paper_pane_width())
+    });
+    assert!(
+        (f32::from(original.size.width) - (paper - 2. * crate::app::design::tokens::PAGE_PAD))
+            .abs()
+            <= 2.,
+        "page {}px must fill the {paper}px paper pane",
+        f32::from(original.size.width)
+    );
+    let page_height = f32::from(original.size.height);
+    let step = page_height * 0.5085;
+    wheel(view, 0., -step);
     pump_visual_until(view, &app, |app| viewer(app).pages.contains_key(&4));
     let top = view.debug_bounds("pdf-page").unwrap();
     let bottom = view.debug_bounds("pdf-preview-5").unwrap();
-    assert!((original.top() - px(610.) - top.top()).abs() < px(1.5));
+    assert!((original.top() - px(step) - top.top()).abs() < px(1.5));
     assert!((bottom.top() - top.bottom() - top.size.width / 64.).abs() < px(1.5));
     view.simulate_click(bottom.origin + point(px(110.), px(45.)), Modifiers::none());
     view.run_until_parked();
@@ -54,14 +65,14 @@ fn neighboring_rasters_keep_their_origins_on_click_and_reverse_scroll(cx: &mut T
         assert!(!app.paper_box_active());
         assert_eq!(app.saved_reading_position(PAPER).unwrap().pdf_page, Some(5));
     });
-    wheel(view, 0., -270.);
-    wheel(view, 0., -460.);
+    wheel(view, 0., -page_height * 0.2251);
+    wheel(view, 0., -page_height * 0.3835);
     app.read_with(&*view, |app, _| assert_eq!(viewer(app).first_page, 4));
-    wheel(view, 0., 460.);
-    wheel(view, 0., 270.);
+    wheel(view, 0., page_height * 0.3835);
+    wheel(view, 0., page_height * 0.2251);
     pump_visual_until(view, &app, |app| page_loaded(app, 3));
     assert!((view.debug_bounds("pdf-page").unwrap().top() - top.top()).abs() < px(1.5));
-    wheel(view, 0., -270.);
+    wheel(view, 0., -page_height * 0.2251);
     pump_visual_until(view, &app, |app| page_loaded(app, 4));
     app.update_in(view, |app, _, cx| assert!(app.go_to_pdf_page(4, cx)));
     view.run_until_parked();

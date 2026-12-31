@@ -82,11 +82,24 @@ fn edits_link_notes_without_leaving_the_paper_or_losing_drafts(cx: &mut TestAppC
     click(view, label);
     let expanded = view.debug_bounds("desk-note-editor").unwrap();
     let anchor = app.read_with(&*view, |app, _| app.paper_note_anchor().unwrap());
+    // The pair paper is narrower now, so the expanded editor may no longer
+    // fit above the anchored text and placement moves it beside the text
+    // instead of over the label. What must hold: the editor replaces the
+    // label inside the same note column, stays on the paper, and never covers
+    // the text it annotates.
+    let paper_view = view.debug_bounds("pdf-scroll").unwrap();
     assert!(
-        expanded.intersects(&preview),
-        "{expanded:?} vs {preview:?}, frame={:?} card={:?}",
-        anchor.frame,
-        anchor.card
+        !expanded.intersects(&anchor.frame),
+        "{expanded:?} covers {:?}",
+        anchor.frame
+    );
+    assert!(
+        expanded.left() <= preview.right() && expanded.right() >= preview.left(),
+        "{expanded:?} left the note column {preview:?}"
+    );
+    assert!(
+        expanded.is_contained_within(&paper_view),
+        "{expanded:?} left the paper {paper_view:?}"
     );
     assert!(view.debug_bounds(label).is_none());
     assert!(view

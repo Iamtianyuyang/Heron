@@ -35,7 +35,15 @@ const GAP_MIN: f32 = 40.;
 /// manual width instead of letting it squeeze a pane.
 pub(super) fn gap_ceiling(width: Pixels, paper: Pixels) -> Pixels {
     let paper_room = (paper - px(1.) - px(PAPER_MIN)) * 2.;
-    let source_room = (width - paper - px(SOURCE_MIN_COMPACT)) * 2.;
+    // The source pane keeps the floor the paper column reserved for it, so a
+    // pair that is not compact still gets `SOURCE_MIN` after the wire gap is
+    // split between the two panes.
+    let source_min = if width < px(SPLIT_MIN) {
+        px(SOURCE_MIN_COMPACT)
+    } else {
+        px(SOURCE_MIN)
+    };
+    let source_room = (width - paper - source_min) * 2.;
     paper_room.min(source_room).max(px(0.))
 }
 

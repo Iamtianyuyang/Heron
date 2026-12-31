@@ -336,7 +336,7 @@ fn dragging_a_margin_note_writes_once_and_survives_reopen(cx: &mut TestAppContex
     let (app, view) = cx.add_window_view(move |_, cx| {
         HeronApp::new(Some(fixture.project.clone()), fixture.data.clone(), cx)
     });
-    view.simulate_resize(size(px(960.), px(640.)));
+    view.simulate_resize(size(px(1280.), px(800.)));
     pump_visual_until(view, &app, |app| page_loaded(app, 0));
     let page = view.debug_bounds("pdf-page").unwrap();
     let restored = view.debug_bounds(card).unwrap();

@@ -45,17 +45,22 @@ fn cancelled_port_at_the_seam_does_not_label_the_next_split_drag(cx: &mut TestAp
     let seam = view.debug_bounds("desk-split").unwrap().center().x;
     let inspector = view.debug_bounds("desk-pair-inspector").unwrap();
     assert_eq!(seam, inspector.left() * 0.5);
+    // 导线槽把两栏拉开后，接缝（拖动热区）落在槽中央，端口挂在源码栏左缘。
+    let source_left = app.read_with(&*view, |app, _| {
+        app.reading_pair.as_ref().unwrap().source_start()
+    });
+    assert!(source_left > seam);
     drag_box(view);
     click(view, "desk-connect");
     wait_saved(view, &app);
     let (edge, _hit, initial) = app.read_with(&*view, |app, _| {
         let hit = strip_point(app, 10);
-        assert_eq!(app.editor_scroll.bounds().left(), seam);
-        assert_eq!(hit.x, seam - px(10.));
+        assert!((app.editor_scroll.bounds().left() - source_left).abs() <= px(1.));
+        assert!((hit.x - (source_left - px(10.))).abs() <= px(1.));
         // 接缝 ±2px 是分隔条本体热区（S3b，chrome 压在内容之上），所以压端口要落在
         // 接缝内侧 4px 的点上——端口自己的命中区照样覆盖它。
         (
-            point(seam + px(4.), source_line(app, 10).y),
+            point(source_left + px(4.), source_line(app, 10).y),
             hit,
             revision(app),
         )
@@ -111,7 +116,7 @@ fn port_center_at_seam_core_takes_port_instead_of_split(cx: &mut TestAppContext)
     wait_saved(view, &app);
     view.run_until_parked();
 
-    // 接缝中心点必须落在端口现有 hit_area 内（否则本测试前提不成立），压它必须由端口接管。
+    // 端口挂在源码栏左缘（导线槽跨过接缝），压端口圆心必须由端口接管而不是分栏。
     let center = app.read_with(&*view, |app, _| {
         let hits = app
             .reading_pair
@@ -121,21 +126,18 @@ fn port_center_at_seam_core_takes_port_instead_of_split(cx: &mut TestAppContext)
             .blocks
             .painted_port_hits
             .borrow();
-        (-2..=20)
-            .map(|step| seam + px(step as f32 * 0.1))
-            .filter(|x| (*x - seam).abs() < px(2.))
-            .find_map(|x| {
-                let y = hits
-                    .iter()
-                    .map(|r| r.center().y)
-                    .find(|y| app.port_hit_at(point(x, *y)));
-                y.map(|y| point(x, y))
-            })
-            .expect("前提：seam_core ±2px 与端口 hit_area 没有重叠点")
+        hits.iter()
+            .map(|r| r.center())
+            .find(|p| app.port_hit_at(*p))
+            .expect("前提：存在圆心落在端口 hit_area 内的端口")
     });
     app.read_with(&*view, |app, _| {
-        assert!((center.x - seam).abs() < px(2.));
         assert!(app.port_hit_at(center));
+        // 导线槽把接缝与端口分开：接缝核心不再是端口命中区，压它只能起分栏。
+        assert!(
+            !app.port_hit_at(point(seam, center.y)),
+            "接缝核心不该命中端口"
+        );
     });
     view.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
     view.run_until_parked();
@@ -146,7 +148,7 @@ fn port_center_at_seam_core_takes_port_instead_of_split(cx: &mut TestAppContext)
     app.read_with(&*view, |app, _| {
         assert!(
             app.wire_drag().is_some(),
-            "压接缝上的端口圆心应起连线拖动而不是分栏：{}",
+            "压端口圆心应起连线拖动而不是分栏：{}",
             app.status.message
         );
         assert_eq!(after_split_x, seam, "分栏不能被拖动");

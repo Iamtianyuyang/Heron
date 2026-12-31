@@ -26,3 +26,7 @@ presentation	*/widgets.rs	gpui-widgets	公共绘制小件
 presentation	*/icons.rs	gpui-icons	图标绘制
 presentation	*/keyboard.rs	gpui-keyboard	快捷键绑定与转发
 presentation	*/controls.rs	gpui-controls	控件绘制
+presentation	crates/heron-gpui/src/app/pdf/tests.rs	gpui-app	只在测试里驱动视图：读取页面与滚动区几何，判断的是绘制结果
+presentation	crates/heron-gpui/src/app/pdf/continuous/tests.rs	gpui-app	只在测试里驱动连续滚动视图，判断可见页与坐标换算的绘制结果
+presentation	crates/heron-gpui/src/app/reading_pair/margins/tests/grip/focus.rs	gpui-app	只在测试里驱动页边注拖柄视图，判断焦点与握持区的绘制
+presentation	crates/heron-gpui/src/app/reading_pair/margins/tests/grip/focus/docked.rs	gpui-app	只在测试里驱动停靠态页边注视图，判断整行绘制与对齐

@@ -184,7 +184,7 @@ crates/heron-gpui/src/app/navigation.rs	application	gpui-app	zone
 crates/heron-gpui/src/app/pdf/cache.rs	application	gpui-app	zone
 crates/heron-gpui/src/app/pdf/continuous/geometry.rs	application	gpui-app	zone
 crates/heron-gpui/src/app/pdf/continuous/mod.rs	application	gpui-app	zone
-crates/heron-gpui/src/app/pdf/continuous/tests.rs	application	gpui-app	zone
+crates/heron-gpui/src/app/pdf/continuous/tests.rs	presentation	gpui-app	override
 crates/heron-gpui/src/app/pdf/continuous/view.rs	presentation	gpui-view	override
 crates/heron-gpui/src/app/pdf/mod.rs	application	gpui-app	zone
 crates/heron-gpui/src/app/pdf/recovery.rs	application	gpui-app	zone
@@ -196,7 +196,7 @@ crates/heron-gpui/src/app/pdf/selection/loading.rs	application	gpui-app	zone
 crates/heron-gpui/src/app/pdf/selection/mod.rs	application	gpui-app	zone
 crates/heron-gpui/src/app/pdf/selection/tests.rs	application	gpui-app	zone
 crates/heron-gpui/src/app/pdf/selection/view.rs	presentation	gpui-view	override
-crates/heron-gpui/src/app/pdf/tests.rs	application	gpui-app	zone
+crates/heron-gpui/src/app/pdf/tests.rs	presentation	gpui-app	override
 crates/heron-gpui/src/app/pdf/zoom/controls.rs	presentation	gpui-controls	override
 crates/heron-gpui/src/app/pdf/zoom/geometry.rs	application	gpui-app	zone
 crates/heron-gpui/src/app/pdf/zoom/mod.rs	application	gpui-app	zone
@@ -343,8 +343,8 @@ crates/heron-gpui/src/app/reading_pair/margins/queue.rs	application	gpui-app	zon
 crates/heron-gpui/src/app/reading_pair/margins/tests.rs	application	gpui-app	zone
 crates/heron-gpui/src/app/reading_pair/margins/tests/first_frame.rs	application	gpui-app	zone
 crates/heron-gpui/src/app/reading_pair/margins/tests/grip.rs	application	gpui-app	zone
-crates/heron-gpui/src/app/reading_pair/margins/tests/grip/focus.rs	application	gpui-app	zone
-crates/heron-gpui/src/app/reading_pair/margins/tests/grip/focus/docked.rs	application	gpui-app	zone
+crates/heron-gpui/src/app/reading_pair/margins/tests/grip/focus.rs	presentation	gpui-app	override
+crates/heron-gpui/src/app/reading_pair/margins/tests/grip/focus/docked.rs	presentation	gpui-app	override
 crates/heron-gpui/src/app/reading_pair/margins/tests/writer.rs	application	gpui-app	zone
 crates/heron-gpui/src/app/reading_pair/mod.rs	application	gpui-app	zone
 crates/heron-gpui/src/app/reading_pair/navigator/associations/activate.rs	application	gpui-app	zone

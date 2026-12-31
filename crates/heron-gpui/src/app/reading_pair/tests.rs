@@ -219,6 +219,8 @@ fn opens_matching_code_and_switches_from_tree(cx: &mut TestAppContext) {
         assert_eq!(app.reading_pair.as_ref().unwrap().path, "code/ddpm.py");
     });
     assert!(cx.debug_bounds("tree-code").is_none());
+    // The wire gap shrinks before it can push the source pane below the
+    // split layout's source minimum, so the editor keeps a full column.
     assert!(cx.debug_bounds("editor-scroll").unwrap().size.width >= px(470.));
     click(cx, "desk-toggle-sidebar");
     assert!(cx.debug_bounds("tree-code/ddpm.py").is_some());
