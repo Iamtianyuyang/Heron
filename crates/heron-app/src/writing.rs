@@ -97,14 +97,7 @@ impl WritingContext {
 
     /// Accepts only the current session generation; an older captured context is stale.
     pub fn accept_generation(&self, current_generation: u64) -> Result<(), AppError> {
-        if current_generation == self.generation {
-            Ok(())
-        } else {
-            Err(AppError::StaleGeneration {
-                expected: self.generation,
-                current: current_generation,
-            })
-        }
+        crate::error::accept_generation(self.generation, current_generation)
     }
 
     /// Lists direct regular `theory/*.md` children, skipping hidden and linked entries.

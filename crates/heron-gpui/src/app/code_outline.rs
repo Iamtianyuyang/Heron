@@ -2,10 +2,10 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use gpui::{
-    div, fill, point, prelude::*, px, relative, rgb, rgba, size, uniform_list, AnyElement, Bounds,
-    Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity, FocusHandle,
-    GlobalElementId, InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine,
-    SharedString, Style, TextRun, UTF16Selection, Window,
+    div, fill, point, prelude::*, px, rgb, rgba, size, uniform_list, AnyElement, Bounds, Context,
+    CursorStyle, Element, ElementId, ElementInputHandler, Entity, FocusHandle, GlobalElementId,
+    InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString,
+    TextRun, UTF16Selection, Window,
 };
 use heron_app::{
     code_language_label, extract_code_symbols, filter_code_symbols, has_cbm_source_extension,
@@ -1358,10 +1358,10 @@ impl Element for OutlineFilterInputElement {
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut style = Style::default();
-        style.size.width = relative(1.).into();
-        style.size.height = window.line_height().max(px(20.)).into();
-        (window.request_layout(style, [], cx), ())
+        (
+            crate::app::design::layout::single_line_row(window, px(20.), cx),
+            (),
+        )
     }
 
     fn prepaint(

@@ -1614,6 +1614,7 @@ impl Element for InspectorInputElement {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
+        // 这四个文件按归位表判在应用层，等到拆出视图代码时再共用 design::layout。
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         style.size.height = window.line_height().max(px(22.)).into();

@@ -125,6 +125,7 @@ crates/heron-gpui/src/app/design/controls/tests/scene.rs	presentation	gpui-desig
 crates/heron-gpui/src/app/design/controls/tests/scene/card.rs	presentation	gpui-design	zone
 crates/heron-gpui/src/app/design/controls/tests/scene/panel.rs	presentation	gpui-design	zone
 crates/heron-gpui/src/app/design/icons.rs	presentation	gpui-icons	override
+crates/heron-gpui/src/app/design/layout.rs	presentation	gpui-design	zone
 crates/heron-gpui/src/app/design/mod.rs	presentation	gpui-design	zone
 crates/heron-gpui/src/app/design/motion.rs	presentation	gpui-design	zone
 crates/heron-gpui/src/app/design/motion/tests.rs	presentation	gpui-design	zone

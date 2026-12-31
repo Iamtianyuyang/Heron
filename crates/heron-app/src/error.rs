@@ -39,3 +39,15 @@ impl From<std::io::Error> for AppError {
         Self::Io(error.to_string())
     }
 }
+
+/// 只接受当前会话代次：拿旧代次写回一律算过期。
+pub(crate) fn accept_generation(held: u64, current: u64) -> Result<(), AppError> {
+    if current == held {
+        Ok(())
+    } else {
+        Err(AppError::StaleGeneration {
+            expected: held,
+            current,
+        })
+    }
+}

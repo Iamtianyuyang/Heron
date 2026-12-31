@@ -5,7 +5,7 @@ use std::sync::Arc;
 use gpui::{
     div, fill, point, prelude::*, px, relative, rgb, rgba, size, AnyElement, Bounds, Context, Div,
     Element, ElementId, ElementInputHandler, Entity, GlobalElementId, InspectorElementId,
-    IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString, Style, TextRun,
+    IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString, TextRun,
     UTF16Selection, Window,
 };
 use heron_app::{
@@ -2616,10 +2616,10 @@ impl Element for AlgorithmSearchInputElement {
         window: &mut Window,
         cx: &mut gpui::App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let mut style = Style::default();
-        style.size.width = relative(1.).into();
-        style.size.height = window.line_height().max(px(20.)).into();
-        (window.request_layout(style, [], cx), ())
+        (
+            crate::app::design::layout::single_line_row(window, px(20.), cx),
+            (),
+        )
     }
 
     fn prepaint(
