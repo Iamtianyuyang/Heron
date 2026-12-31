@@ -164,6 +164,11 @@ pub fn clamp_char_boundary(text: &str, mut index: usize) -> usize {
     index
 }
 
+/// 单行清洗后再按字符数截断，用于文件与文档这类有长度上限的输入框。
+pub fn sanitize_limited(text: &str, max_chars: usize) -> String {
+    sanitize_single_line(text).chars().take(max_chars).collect()
+}
+
 pub fn sanitize_single_line(text: &str) -> String {
     single_line_display(text)
 }
@@ -203,6 +208,8 @@ mod tests {
     fn flattens_line_breaks_for_single_line_fields() {
         assert_eq!(single_line_display("a\r\nb\tc"), "a  b c");
         assert_eq!(sanitize_single_line("a\nb"), "a b");
+        assert_eq!(sanitize_limited("a\nb", 1), "a");
+        assert_eq!(sanitize_limited("标题\t二", 8), "标题 二");
     }
 
     #[test]

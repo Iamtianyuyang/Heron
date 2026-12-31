@@ -7,6 +7,9 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, SharedString, Style,
     TextRun, UTF16Selection, Window,
 };
+use heron_app::inspector::{
+    clamp_char_boundary as clamp_boundary, sanitize_single_line as sanitize_title_input,
+};
 use heron_app::{
     clean_markdown, validate_draft_title, DraftDocument, DraftEntry, WritingContext,
     DRAFT_CONFLICT_MESSAGE, INVALID_DRAFT_TITLE_MESSAGE,
@@ -2419,21 +2422,4 @@ impl Element for WritingInputElement {
             app.writing_ui.title_last_bounds = Some(bounds);
         });
     }
-}
-
-fn sanitize_title_input(text: &str) -> String {
-    text.chars()
-        .map(|character| match character {
-            '\r' | '\n' | '\t' => ' ',
-            other => other,
-        })
-        .collect()
-}
-
-fn clamp_boundary(text: &str, mut index: usize) -> usize {
-    index = index.min(text.len());
-    while index > 0 && !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }

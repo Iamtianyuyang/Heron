@@ -7,6 +7,7 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString,
     Style, TextRun, UTF16Selection, Window,
 };
+use heron_app::inspector::{clamp_char_boundary as clamp_boundary, sanitize_limited};
 use heron_app::snapshots::{diff_rows, SnapshotDiffRow, DIFF_LINE_LIMIT};
 use heron_app::{ProjectSnapshot, SnapshotChangeKind, SnapshotContext, SnapshotDiff, SnapshotPair};
 
@@ -908,7 +909,7 @@ impl HeronApp {
             4096
         };
         let remaining = limit.saturating_sub(prefix_chars.saturating_add(suffix_chars));
-        let replacement = sanitize_snapshot_name(replacement, remaining);
+        let replacement = sanitize_limited(replacement, remaining);
         let mut next = current;
         next.replace_range(start..end, &replacement);
         match field {
@@ -2624,24 +2625,6 @@ fn short_snapshot_id(id: &str) -> &str {
 
 fn format_snapshot_size(bytes: u64) -> String {
     format!("{:.2} MiB", bytes as f64 / 1_048_576.0)
-}
-
-fn sanitize_snapshot_name(text: &str, max_chars: usize) -> String {
-    text.chars()
-        .map(|character| match character {
-            '\r' | '\n' | '\t' => ' ',
-            other => other,
-        })
-        .take(max_chars)
-        .collect()
-}
-
-fn clamp_boundary(text: &str, mut index: usize) -> usize {
-    index = index.min(text.len());
-    while index > 0 && !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 #[test]

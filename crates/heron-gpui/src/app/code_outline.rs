@@ -7,6 +7,7 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString,
     TextRun, UTF16Selection, Window,
 };
+use heron_app::inspector::clamp_char_boundary as clamp_boundary;
 use heron_app::{
     code_language_label, extract_code_symbols, filter_code_symbols, has_cbm_source_extension,
     outline_report_from_memory, CodeSymbol, CodeSymbolKind, CodeSymbolLanguage, CodeSymbolReport,
@@ -1318,14 +1319,6 @@ fn sanitize_single_line(text: &str) -> String {
 
 fn single_line_display(text: &str) -> String {
     sanitize_single_line(text)
-}
-
-fn clamp_boundary(text: &str, mut index: usize) -> usize {
-    index = index.min(text.len());
-    while index > 0 && !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 struct OutlineFilterInputElement {
