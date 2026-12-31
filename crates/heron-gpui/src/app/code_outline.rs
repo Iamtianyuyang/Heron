@@ -8,6 +8,7 @@ use gpui::{
     TextRun, UTF16Selection, Window,
 };
 use heron_app::inspector::clamp_char_boundary as clamp_boundary;
+use heron_app::inspector::sanitize_single_line;
 use heron_app::{
     code_language_label, extract_code_symbols, filter_code_symbols, has_cbm_source_extension,
     outline_report_from_memory, CodeSymbol, CodeSymbolKind, CodeSymbolLanguage, CodeSymbolReport,
@@ -1306,15 +1307,6 @@ fn symbol_visuals(kind: CodeSymbolKind) -> &'static str {
         CodeSymbolKind::Method => "M",
         CodeSymbolKind::Function => "ƒ",
     }
-}
-
-fn sanitize_single_line(text: &str) -> String {
-    text.chars()
-        .map(|character| match character {
-            '\r' | '\n' | '\t' => ' ',
-            other => other,
-        })
-        .collect()
 }
 
 fn single_line_display(text: &str) -> String {

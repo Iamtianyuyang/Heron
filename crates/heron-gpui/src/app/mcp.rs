@@ -1,4 +1,5 @@
 use heron_app::inspector::clamp_char_boundary;
+use heron_app::inspector::sanitize_single_line;
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -2155,15 +2156,6 @@ fn mcp_field_placeholder(field: McpField) -> String {
         McpField::Receipt => "粘贴 heron_pair_desktop 返回的 JSON".to_string(),
         McpField::Name => "连接名称（可选）".to_string(),
     }
-}
-
-fn sanitize_single_line(text: &str) -> String {
-    text.chars()
-        .map(|character| match character {
-            '\r' | '\n' | '\t' => ' ',
-            other => other,
-        })
-        .collect()
 }
 
 impl HeronApp {
