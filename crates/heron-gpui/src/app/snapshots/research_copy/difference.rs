@@ -17,7 +17,7 @@ pub(super) fn changed_lines(mut pair: SnapshotPair) -> Stage {
     }
     pair.current.drain(..offset);
     pair.snapshot.drain(..offset);
-    let (mut rows, truncated) = snapshot_diff_rows(&pair);
+    let (mut rows, truncated) = diff_rows(&pair);
     rows.retain(|row| row.changed);
     for row in &mut rows {
         for (line, _) in [&mut row.current, &mut row.snapshot].into_iter().flatten() {

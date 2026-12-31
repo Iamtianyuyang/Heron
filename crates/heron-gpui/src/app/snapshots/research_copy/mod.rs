@@ -35,7 +35,7 @@ enum Stage {
     },
     Difference {
         path: String,
-        rows: Vec<SnapshotPairRow>,
+        rows: Vec<SnapshotDiffRow>,
         truncated: bool,
         identical: bool,
     },

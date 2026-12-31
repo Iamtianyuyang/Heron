@@ -7,6 +7,7 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString,
     Style, TextRun, UTF16Selection, Window,
 };
+use heron_app::snapshots::{diff_rows, SnapshotDiffRow, DIFF_LINE_LIMIT};
 use heron_app::{ProjectSnapshot, SnapshotChangeKind, SnapshotContext, SnapshotDiff, SnapshotPair};
 
 use super::{
@@ -21,8 +22,6 @@ use crate::app::shell::{rail, rail_heading, rail_item, start_view, toolbar, Work
 mod research_copy;
 
 const SNAPSHOT_PAGE_SIZE: usize = 50;
-const DIFF_LINE_LIMIT: usize = 2_000;
-const DIFF_LCS_CELL_LIMIT: usize = 1_000_000;
 const MAX_FORK_NAME_CHARS: usize = 80;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,7 +57,7 @@ pub(super) struct SnapshotUiState {
     pub(super) selected: Vec<String>,
     pub(super) shown: usize,
     pub(super) pair: Option<SnapshotPair>,
-    pair_rows: Vec<SnapshotPairRow>,
+    pair_rows: Vec<SnapshotDiffRow>,
     pair_truncated: bool,
     pub(super) confirming_restore: bool,
     pub(super) fork_name: String,
@@ -502,7 +501,7 @@ impl HeronApp {
             context
                 .read_pair(session_generation, &base, &current, &task_path)
                 .map(|pair| {
-                    let (rows, truncated) = snapshot_diff_rows(&pair);
+                    let (rows, truncated) = diff_rows(&pair);
                     (pair, rows, truncated)
                 })
                 .map_err(|error| error.to_string())
@@ -1980,7 +1979,7 @@ impl HeronApp {
 
     fn render_diff_panel(
         path: &str,
-        rows: &[SnapshotPairRow],
+        rows: &[SnapshotDiffRow],
         truncated: bool,
         research: bool,
     ) -> AnyElement {
@@ -2669,121 +2668,4 @@ fn changing_snapshot_clears_restore_intent_and_keeps_session_history() {
     assert!(ui.selected.is_empty());
     assert!(!ui.confirming_restore);
     assert_eq!(ui.history[0].1.id, "second");
-}
-
-struct SnapshotPairRow {
-    current: Option<(usize, String)>,
-    snapshot: Option<(usize, String)>,
-    changed: bool,
-}
-
-fn snapshot_diff_rows(pair: &SnapshotPair) -> (Vec<SnapshotPairRow>, bool) {
-    let current_all = split_diff_lines(&pair.current);
-    let snapshot_all = split_diff_lines(&pair.snapshot);
-    let truncated = current_all.len() > DIFF_LINE_LIMIT || snapshot_all.len() > DIFF_LINE_LIMIT;
-    let current = &current_all[..current_all.len().min(DIFF_LINE_LIMIT)];
-    let snapshot = &snapshot_all[..snapshot_all.len().min(DIFF_LINE_LIMIT)];
-    if current.len().saturating_mul(snapshot.len()) > DIFF_LCS_CELL_LIMIT {
-        let mut rows = Vec::new();
-        let count = current.len().max(snapshot.len());
-        for index in 0..count {
-            let left = current.get(index).cloned();
-            let right = snapshot.get(index).cloned();
-            let changed = left != right;
-            rows.push(SnapshotPairRow {
-                current: left.map(|line| (index + 1, line)),
-                snapshot: right.map(|line| (index + 1, line)),
-                changed,
-            });
-        }
-        return (rows, truncated);
-    }
-    let old_count = snapshot.len();
-    let new_count = current.len();
-    let stride = new_count + 1;
-    let mut table = vec![0u32; (old_count + 1) * stride];
-    for old_index in 1..=old_count {
-        for new_index in 1..=new_count {
-            table[old_index * stride + new_index] =
-                if snapshot[old_index - 1] == current[new_index - 1] {
-                    table[(old_index - 1) * stride + new_index - 1] + 1
-                } else {
-                    table[(old_index - 1) * stride + new_index]
-                        .max(table[old_index * stride + new_index - 1])
-                };
-        }
-    }
-    enum Op {
-        Keep(usize, usize),
-        Delete(usize),
-        Insert(usize),
-    }
-    let mut reversed = Vec::new();
-    let mut old_index = old_count;
-    let mut new_index = new_count;
-    while old_index > 0 || new_index > 0 {
-        if old_index > 0 && new_index > 0 && snapshot[old_index - 1] == current[new_index - 1] {
-            reversed.push(Op::Keep(old_index - 1, new_index - 1));
-            old_index -= 1;
-            new_index -= 1;
-        } else if new_index > 0
-            && (old_index == 0
-                || table[old_index * stride + new_index - 1]
-                    >= table[(old_index - 1) * stride + new_index])
-        {
-            reversed.push(Op::Insert(new_index - 1));
-            new_index -= 1;
-        } else {
-            reversed.push(Op::Delete(old_index - 1));
-            old_index -= 1;
-        }
-    }
-    reversed.reverse();
-    let mut rows = Vec::new();
-    let mut pending_current: Vec<(usize, String)> = Vec::new();
-    let mut pending_snapshot: Vec<(usize, String)> = Vec::new();
-    let flush = |rows: &mut Vec<SnapshotPairRow>,
-                 pending_current: &mut Vec<(usize, String)>,
-                 pending_snapshot: &mut Vec<(usize, String)>| {
-        let count = pending_current.len().max(pending_snapshot.len());
-        for index in 0..count {
-            rows.push(SnapshotPairRow {
-                current: pending_current.get(index).cloned(),
-                snapshot: pending_snapshot.get(index).cloned(),
-                changed: true,
-            });
-        }
-        pending_current.clear();
-        pending_snapshot.clear();
-    };
-    for op in reversed {
-        match op {
-            Op::Delete(index) => pending_snapshot.push((index + 1, snapshot[index].clone())),
-            Op::Insert(index) => pending_current.push((index + 1, current[index].clone())),
-            Op::Keep(old_index, new_index) => {
-                flush(&mut rows, &mut pending_current, &mut pending_snapshot);
-                rows.push(SnapshotPairRow {
-                    current: Some((new_index + 1, current[new_index].clone())),
-                    snapshot: Some((old_index + 1, snapshot[old_index].clone())),
-                    changed: false,
-                });
-            }
-        }
-    }
-    flush(&mut rows, &mut pending_current, &mut pending_snapshot);
-    (rows, truncated)
-}
-
-fn split_diff_lines(text: &str) -> Vec<String> {
-    if text.is_empty() {
-        return Vec::new();
-    }
-    let mut lines = text
-        .split('\n')
-        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
-        .collect::<Vec<_>>();
-    if text.ends_with('\n') && lines.last().is_some_and(String::is_empty) {
-        lines.pop();
-    }
-    lines
 }

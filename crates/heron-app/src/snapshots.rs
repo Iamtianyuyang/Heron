@@ -156,6 +156,129 @@ pub struct SnapshotPair {
     pub snapshot: String,
 }
 
+/// 单侧最多比较的行数；超出时界面提示「后续内容未比较」。
+pub const DIFF_LINE_LIMIT: usize = 2_000;
+/// LCS 表格的格子上限；超过后退回逐行并排比较。
+const DIFF_LCS_CELL_LIMIT: usize = 1_000_000;
+
+/// 一行并排差异：左侧当前内容，右侧快照内容。
+pub struct SnapshotDiffRow {
+    pub current: Option<(usize, String)>,
+    pub snapshot: Option<(usize, String)>,
+    pub changed: bool,
+}
+
+pub fn diff_rows(pair: &SnapshotPair) -> (Vec<SnapshotDiffRow>, bool) {
+    let current_all = split_diff_lines(&pair.current);
+    let snapshot_all = split_diff_lines(&pair.snapshot);
+    let truncated = current_all.len() > DIFF_LINE_LIMIT || snapshot_all.len() > DIFF_LINE_LIMIT;
+    let current = &current_all[..current_all.len().min(DIFF_LINE_LIMIT)];
+    let snapshot = &snapshot_all[..snapshot_all.len().min(DIFF_LINE_LIMIT)];
+    if current.len().saturating_mul(snapshot.len()) > DIFF_LCS_CELL_LIMIT {
+        let mut rows = Vec::new();
+        let count = current.len().max(snapshot.len());
+        for index in 0..count {
+            let left = current.get(index).cloned();
+            let right = snapshot.get(index).cloned();
+            let changed = left != right;
+            rows.push(SnapshotDiffRow {
+                current: left.map(|line| (index + 1, line)),
+                snapshot: right.map(|line| (index + 1, line)),
+                changed,
+            });
+        }
+        return (rows, truncated);
+    }
+    let old_count = snapshot.len();
+    let new_count = current.len();
+    let stride = new_count + 1;
+    let mut table = vec![0u32; (old_count + 1) * stride];
+    for old_index in 1..=old_count {
+        for new_index in 1..=new_count {
+            table[old_index * stride + new_index] =
+                if snapshot[old_index - 1] == current[new_index - 1] {
+                    table[(old_index - 1) * stride + new_index - 1] + 1
+                } else {
+                    table[(old_index - 1) * stride + new_index]
+                        .max(table[old_index * stride + new_index - 1])
+                };
+        }
+    }
+    enum Op {
+        Keep(usize, usize),
+        Delete(usize),
+        Insert(usize),
+    }
+    let mut reversed = Vec::new();
+    let mut old_index = old_count;
+    let mut new_index = new_count;
+    while old_index > 0 || new_index > 0 {
+        if old_index > 0 && new_index > 0 && snapshot[old_index - 1] == current[new_index - 1] {
+            reversed.push(Op::Keep(old_index - 1, new_index - 1));
+            old_index -= 1;
+            new_index -= 1;
+        } else if new_index > 0
+            && (old_index == 0
+                || table[old_index * stride + new_index - 1]
+                    >= table[(old_index - 1) * stride + new_index])
+        {
+            reversed.push(Op::Insert(new_index - 1));
+            new_index -= 1;
+        } else {
+            reversed.push(Op::Delete(old_index - 1));
+            old_index -= 1;
+        }
+    }
+    reversed.reverse();
+    let mut rows = Vec::new();
+    let mut pending_current: Vec<(usize, String)> = Vec::new();
+    let mut pending_snapshot: Vec<(usize, String)> = Vec::new();
+    let flush = |rows: &mut Vec<SnapshotDiffRow>,
+                 pending_current: &mut Vec<(usize, String)>,
+                 pending_snapshot: &mut Vec<(usize, String)>| {
+        let count = pending_current.len().max(pending_snapshot.len());
+        for index in 0..count {
+            rows.push(SnapshotDiffRow {
+                current: pending_current.get(index).cloned(),
+                snapshot: pending_snapshot.get(index).cloned(),
+                changed: true,
+            });
+        }
+        pending_current.clear();
+        pending_snapshot.clear();
+    };
+    for op in reversed {
+        match op {
+            Op::Delete(index) => pending_snapshot.push((index + 1, snapshot[index].clone())),
+            Op::Insert(index) => pending_current.push((index + 1, current[index].clone())),
+            Op::Keep(old_index, new_index) => {
+                flush(&mut rows, &mut pending_current, &mut pending_snapshot);
+                rows.push(SnapshotDiffRow {
+                    current: Some((new_index + 1, current[new_index].clone())),
+                    snapshot: Some((old_index + 1, snapshot[old_index].clone())),
+                    changed: false,
+                });
+            }
+        }
+    }
+    flush(&mut rows, &mut pending_current, &mut pending_snapshot);
+    (rows, truncated)
+}
+
+fn split_diff_lines(text: &str) -> Vec<String> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut lines = text
+        .split('\n')
+        .map(|line| line.strip_suffix('\r').unwrap_or(line).to_string())
+        .collect::<Vec<_>>();
+    if text.ends_with('\n') && lines.last().is_some_and(String::is_empty) {
+        lines.pop();
+    }
+    lines
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SnapshotRestore {
     pub safety_snapshot_id: String,
@@ -1146,5 +1269,84 @@ mod tests {
             fs::read_to_string(root.join("code/a.py")).unwrap(),
             "print('local')\n"
         );
+    }
+}
+
+#[cfg(test)]
+mod diff_rows_tests {
+    use super::*;
+
+    fn pair(current: &str, snapshot: &str) -> SnapshotPair {
+        SnapshotPair {
+            path: "src/main.rs".to_string(),
+            current: current.to_string(),
+            snapshot: snapshot.to_string(),
+        }
+    }
+
+    #[test]
+    fn unchanged_lines_are_not_marked_changed() {
+        let (rows, truncated) = diff_rows(&pair(
+            "a
+b
+c
+", "a
+b
+c
+",
+        ));
+        assert!(!truncated);
+        assert_eq!(rows.len(), 3);
+        assert!(rows.iter().all(|row| !row.changed));
+        assert_eq!(rows[1].current.as_ref().unwrap().1, "b");
+        assert_eq!(rows[1].snapshot.as_ref().unwrap().0, 2);
+    }
+
+    #[test]
+    fn changed_line_pairs_current_with_snapshot() {
+        let (rows, _) = diff_rows(&pair(
+            "a
+b
+c", "a
+x
+c",
+        ));
+        assert_eq!(rows.len(), 3);
+        assert_eq!(
+            rows.iter().map(|row| row.changed).collect::<Vec<_>>(),
+            vec![false, true, false]
+        );
+        assert_eq!(rows[1].current.as_ref().unwrap().1, "b");
+        assert_eq!(rows[1].snapshot.as_ref().unwrap().1, "x");
+    }
+
+    #[test]
+    fn extra_lines_take_one_side_only() {
+        let (rows, _) = diff_rows(&pair(
+            "a
+b
+c", "a",
+        ));
+        assert_eq!(rows.len(), 3);
+        assert!(!rows[0].changed);
+        assert_eq!(rows[1].snapshot, None);
+        assert_eq!(rows[2].current.as_ref().unwrap().1, "c");
+    }
+
+    #[test]
+    fn oversized_diff_falls_back_to_linewise_compare() {
+        let current = (0..DIFF_LINE_LIMIT + 10)
+            .map(|index| format!("line {index}"))
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            );
+        let snapshot = current.replace("line 3", "changed");
+        let (rows, truncated) = diff_rows(&pair(&current, &snapshot));
+        assert!(truncated);
+        assert_eq!(rows.len(), DIFF_LINE_LIMIT);
+        assert!(rows[3].changed);
+        assert!(!rows[4].changed);
     }
 }
