@@ -8,13 +8,16 @@
 #
 # ---- heron-gpui 入口与外部适配 ----
 presentation	crates/heron-gpui/src/main.rs	gpui-entry	进程入口：装配 HeronApp 并打开窗口
-infrastructure	crates/heron-gpui/src/performance.rs	gpui-probe	只做计时与统计探针，不参与渲染也不参与业务
+infrastructure	crates/heron-gpui/src/performance.rs	gpui-probe	只做计时与统计探针；`app.rs` 跨层调用它，下沉到共享基础设施才能消除这条差距
 # ---- heron-gpui: 纯表现 ----
 presentation	crates/heron-gpui/src/app/design/	gpui-design	设计系统：颜色、间距、字体、控件与动效参数
 presentation	crates/heron-gpui/src/app/tool_skins/	gpui-tool-skins	工具皮肤的数据与绘制
 presentation	crates/heron-gpui/src/app/shell/	gpui-shell	应用外壳布局（顶栏、分栏骨架）
-# ---- heron-gpui: 应用逻辑（gpui 里承载状态机的部分，最终要下沉到 heron-app）----
-application	crates/heron-gpui/src/app/	gpui-app	HeronApp 状态机：交互决策、锚点规划、草稿、快照与持久化编排
+# ---- heron-gpui: 视图与其绑定状态 ----
+# 判定口径：文件里出现 gpui 类型（Window / Context<..> / Entity<..> / px( / rgb(）就是表现层。
+# 实测 310 个非测试文件里 290 个直接用 gpui 类型；剩下 20 个通过 `use super::*` 依赖
+# 父模块的视图状态，属于视图内部的几何/规划碎片，迁出前必须先重构状态归属。
+presentation	crates/heron-gpui/src/app/	gpui-app	HeronApp 的视图与随视图变化的状态（交互决策、锚点规划、草稿与快照的界面编排）
 # ---- heron-app 的 fs/子进程/外部服务适配器 ----
 infrastructure	crates/heron-app/src/files.rs	app-files	文件读写与目录扫描
 infrastructure	crates/heron-app/src/files/	app-files	文件读写与目录扫描
@@ -29,5 +32,5 @@ infrastructure	crates/heron-app/src/algorithms.rs	app-algorithms	算法脚本调
 # ---- heron-app 其余：用例与规则 ----
 application	crates/heron-app/	app-core	会话、快照、项目锁、研究归档等用例
 # ---- heron-app 的共享契约与基准示例 ----
-infrastructure	crates/heron-app/src/error.rs	app-error	共享错误类型：各层都要用，必须落在最低层
+infrastructure	crates/heron-app/src/error.rs	app-error	共享错误类型：各层都要用，必须落在最低层；仍留在 heron-app 里，属于待下沉的差距
 infrastructure	crates/heron-app/examples/	app-bench	基准与对齐示例
