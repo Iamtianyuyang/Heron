@@ -3,6 +3,7 @@ pub mod code_memory;
 pub mod code_symbols;
 pub mod error;
 pub mod files;
+pub mod inspector;
 pub mod latex;
 pub mod project_lock;
 pub mod research_archive;

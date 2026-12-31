@@ -1,3 +1,5 @@
+use heron_app::inspector::clamp_char_boundary;
+
 use std::collections::{HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -2381,14 +2383,6 @@ fn sanitize_single_line(text: &str) -> String {
             other => other,
         })
         .collect()
-}
-
-fn clamp_char_boundary(text: &str, mut index: usize) -> usize {
-    index = index.min(text.len());
-    while index > 0 && !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 impl HeronApp {

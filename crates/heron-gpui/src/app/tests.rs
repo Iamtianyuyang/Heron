@@ -110,7 +110,8 @@ fn pump_until(
     app: &Entity<HeronApp>,
     predicate: impl Fn(&HeronApp) -> bool,
 ) {
-    for _ in 0..200 {
+    // 15 秒：并行跑整个工作区时后台任务可能超过 5 秒才落地。
+    for _ in 0..600 {
         cx.run_until_parked();
         if app.read_with(cx, |app, _| predicate(app)) {
             return;
@@ -126,7 +127,8 @@ pub(super) fn pump_visual_until(
     app: &Entity<HeronApp>,
     predicate: impl Fn(&HeronApp) -> bool,
 ) {
-    for _ in 0..200 {
+    // 15 秒：并行跑整个工作区时后台任务可能超过 5 秒才落地。
+    for _ in 0..600 {
         cx.run_until_parked();
         if app.read_with(&*cx, |app, _| predicate(app)) {
             return;
@@ -2914,7 +2916,8 @@ fn wait_code_memory_log(
     path: &Path,
     predicate: impl Fn(&[serde_json::Value]) -> bool,
 ) -> Vec<serde_json::Value> {
-    for _ in 0..200 {
+    // 15 秒：并行跑整个工作区时子进程可能超过 5 秒才写出第一行日志。
+    for _ in 0..600 {
         let entries = read_code_memory_log(path);
         if predicate(&entries) {
             return entries;

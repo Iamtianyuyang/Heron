@@ -1,3 +1,7 @@
+use heron_app::inspector::{
+    clamp_char_boundary as clamp_boundary, sanitize_single_line, single_line_display,
+};
+
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
@@ -2563,27 +2567,6 @@ fn format_bytes(size: u64) -> String {
     } else {
         format!("{:.1} MiB", size as f64 / (1024.0 * 1024.0))
     }
-}
-
-fn sanitize_single_line(text: &str) -> String {
-    text.chars()
-        .map(|character| match character {
-            '\r' | '\n' | '\t' => ' ',
-            other => other,
-        })
-        .collect()
-}
-
-fn single_line_display(text: &str) -> String {
-    sanitize_single_line(text)
-}
-
-fn clamp_boundary(text: &str, mut index: usize) -> usize {
-    index = index.min(text.len());
-    while index > 0 && !text.is_char_boundary(index) {
-        index -= 1;
-    }
-    index
 }
 
 struct AlgorithmSearchInputElement {

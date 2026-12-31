@@ -11,6 +11,7 @@ crates/heron-app/src/files/directory/editor.rs	infrastructure	app-files	zone
 crates/heron-app/src/files/directory/entries.rs	infrastructure	app-files	zone
 crates/heron-app/src/files/directory/mod.rs	infrastructure	app-files	zone
 crates/heron-app/src/files/directory/tests.rs	infrastructure	app-files	zone
+crates/heron-app/src/inspector.rs	application	app-core	zone
 crates/heron-app/src/latex.rs	infrastructure	app-latex	zone
 crates/heron-app/src/lib.rs	application	app-core	zone
 crates/heron-app/src/project_lock.rs	application	app-core	zone
