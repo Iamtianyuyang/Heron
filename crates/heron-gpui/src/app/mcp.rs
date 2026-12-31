@@ -1,11 +1,8 @@
 use heron_app::inspector::clamp_char_boundary;
 
-use std::collections::{HashSet, VecDeque};
+use std::collections::HashSet;
 use std::ops::Range;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::{Arc, Mutex};
-use std::thread::{self, JoinHandle};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gpui::{
@@ -17,6 +14,7 @@ use gpui::{
 use heron_domain::links::{Region, Review};
 use heron_domain::selection::{encode_selection_material, CurrentSelectionSnapshot};
 use heron_mcp::desktop::{inspect_pairing, DesktopChannel, DesktopMaterial, DesktopSnapshot};
+use heron_mcp::desktop_worker::{spawn as spawn_mcp_worker, McpCommand, McpEvent, McpWorker};
 
 mod ask;
 mod review;
@@ -78,67 +76,6 @@ pub(super) struct McpAuditView {
     pub(super) time: u64,
     pub(super) tool: String,
     pub(super) paths: Vec<String>,
-}
-
-enum McpCommand {
-    Dispatch(Box<SelectionTask>, Option<DesktopMaterial>),
-    CancelTask(String),
-    Share {
-        request_id: String,
-        rows: Vec<DesktopMaterial>,
-        message: String,
-    },
-    Decline {
-        request_id: String,
-    },
-    Disconnect,
-    Shutdown,
-}
-
-#[allow(clippy::large_enum_variant)] // debt: 变体装箱评估
-enum McpEvent {
-    Task {
-        runtime: u64,
-        job: Option<Box<SelectionTask>>,
-    },
-    Snapshot {
-        runtime: u64,
-        snapshot: DesktopSnapshot,
-    },
-    Sent {
-        runtime: u64,
-        request_id: Option<String>,
-        message: String,
-    },
-    OperationError {
-        runtime: u64,
-        message: String,
-    },
-    Disconnected {
-        runtime: u64,
-        message: String,
-    },
-    Failed {
-        runtime: u64,
-        message: String,
-    },
-}
-
-struct McpWorker {
-    commands: Sender<McpCommand>,
-    events: Arc<Mutex<VecDeque<McpEvent>>>,
-    stop: Arc<AtomicBool>,
-    thread: Option<JoinHandle<()>>,
-}
-
-impl McpWorker {
-    fn stop(mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        let _ = self.commands.send(McpCommand::Shutdown);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
-    }
 }
 
 pub(super) struct SelectionPreview {
@@ -322,162 +259,6 @@ fn mcp_error_message(error: &str) -> String {
     } else {
         format!("MCP 操作失败：{error}")
     }
-}
-
-fn push_mcp_event(events: &Arc<Mutex<VecDeque<McpEvent>>>, event: McpEvent) {
-    let mut queue = events
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    queue.push_back(event);
-}
-
-fn mcp_worker_loop(
-    mut channel: DesktopChannel,
-    commands: Receiver<McpCommand>,
-    events: Arc<Mutex<VecDeque<McpEvent>>>,
-    stop: Arc<AtomicBool>,
-    runtime: u64,
-) {
-    loop {
-        if stop.load(Ordering::SeqCst) {
-            if channel.connected() && !channel.ended() {
-                let _ = channel.disconnect();
-            }
-            break;
-        }
-        match commands.recv_timeout(Duration::from_millis(100)) {
-            Ok(McpCommand::Dispatch(job, share)) => {
-                let dispatch = match share {
-                    None => channel.dispatch_selection(&job),
-                    Some(row) => channel.share_analysis(&job, row),
-                };
-                let event = match dispatch {
-                    Ok(()) => McpEvent::Task {
-                        runtime,
-                        job: Some(job),
-                    },
-                    Err(error) => McpEvent::OperationError {
-                        runtime,
-                        message: mcp_error_message(&error),
-                    },
-                };
-                push_mcp_event(&events, event);
-            }
-            Ok(McpCommand::CancelTask(id)) => {
-                let event = match channel.cancel_job(&id) {
-                    Ok(()) => McpEvent::Task { runtime, job: None },
-                    Err(error) => McpEvent::OperationError {
-                        runtime,
-                        message: mcp_error_message(&error),
-                    },
-                };
-                push_mcp_event(&events, event);
-            }
-            Ok(McpCommand::Share {
-                request_id,
-                rows,
-                message,
-            }) => match channel.share(&request_id, &rows) {
-                Ok(()) => push_mcp_event(
-                    &events,
-                    McpEvent::Sent {
-                        runtime,
-                        request_id: Some(request_id),
-                        message,
-                    },
-                ),
-                Err(error) => push_mcp_event(
-                    &events,
-                    McpEvent::OperationError {
-                        runtime,
-                        message: mcp_error_message(&error),
-                    },
-                ),
-            },
-            Ok(McpCommand::Decline { request_id }) => match channel.decline(&request_id) {
-                Ok(()) => push_mcp_event(
-                    &events,
-                    McpEvent::Sent {
-                        runtime,
-                        request_id: Some(request_id),
-                        message: "本次未分享资料。".to_string(),
-                    },
-                ),
-                Err(error) => push_mcp_event(
-                    &events,
-                    McpEvent::OperationError {
-                        runtime,
-                        message: mcp_error_message(&error),
-                    },
-                ),
-            },
-            Ok(McpCommand::Disconnect) => {
-                if channel.connected() && !channel.ended() {
-                    if let Err(error) = channel.disconnect() {
-                        push_mcp_event(
-                            &events,
-                            McpEvent::OperationError {
-                                runtime,
-                                message: mcp_error_message(&error),
-                            },
-                        );
-                        continue;
-                    }
-                }
-                push_mcp_event(
-                    &events,
-                    McpEvent::Disconnected {
-                        runtime,
-                        message: "已断开资料连接。".to_string(),
-                    },
-                );
-                break;
-            }
-            Ok(McpCommand::Shutdown) => {
-                if channel.connected() && !channel.ended() {
-                    let _ = channel.disconnect();
-                }
-                break;
-            }
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
-        }
-        let polled = channel.poll();
-        match polled {
-            Ok(Some(snapshot)) => push_mcp_event(&events, McpEvent::Snapshot { runtime, snapshot }),
-            Ok(None) => {}
-            Err(error) => {
-                push_mcp_event(
-                    &events,
-                    McpEvent::Failed {
-                        runtime,
-                        message: mcp_error_message(&error),
-                    },
-                );
-                break;
-            }
-        }
-    }
-}
-
-fn spawn_mcp_worker(channel: DesktopChannel, runtime: u64) -> Result<McpWorker, String> {
-    let (command_tx, command_rx) = mpsc::channel();
-    let events = Arc::new(Mutex::new(VecDeque::new()));
-    let stop = Arc::new(AtomicBool::new(false));
-    let thread_events = events.clone();
-    let thread_stop = stop.clone();
-    let thread = thread::Builder::new()
-        .name("heron-mcp-desktop".to_string())
-        .spawn(move || {
-            mcp_worker_loop(channel, command_rx, thread_events, thread_stop, runtime);
-        })
-        .map_err(|error| format!("无法启动 MCP 连接线程：{error}"))?;
-    Ok(McpWorker {
-        commands: command_tx,
-        events,
-        stop,
-        thread: Some(thread),
-    })
 }
 
 impl HeronApp {
@@ -1457,7 +1238,7 @@ impl HeronApp {
             persistent: peer.persistent,
             label: name,
         };
-        let worker = match spawn_mcp_worker(channel, runtime) {
+        let worker = match spawn_mcp_worker(channel, runtime, mcp_error_message) {
             Ok(worker) => worker,
             Err(error) => {
                 self.mcp_ui.busy = false;

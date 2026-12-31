@@ -498,6 +498,7 @@ crates/heron-markdown/tests/parse.rs	infrastructure	markdown-parse	location
 crates/heron-mcp/src/channel.rs	application	inbound-adapter	location
 crates/heron-mcp/src/crypto.rs	application	inbound-adapter	location
 crates/heron-mcp/src/desktop.rs	application	inbound-adapter	location
+crates/heron-mcp/src/desktop_worker.rs	application	inbound-adapter	location
 crates/heron-mcp/src/identity.rs	application	inbound-adapter	location
 crates/heron-mcp/src/lib.rs	application	inbound-adapter	location
 crates/heron-mcp/src/main.rs	application	inbound-adapter	location

@@ -1,6 +1,7 @@
 pub mod channel;
 pub mod crypto;
 pub mod desktop;
+pub mod desktop_worker;
 pub mod identity;
 pub mod project;
 pub mod rpc;
