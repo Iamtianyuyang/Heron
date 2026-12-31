@@ -7422,8 +7422,11 @@ fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppCon
     assert!(server.channel().result(&declined_id).is_err());
 
     click_inside(cx, "mcp-disconnect", "mcp-panel");
+    // 断开是先拆连接、后写状态文案，只等 connected 会撞上一个还没更新的 status。
     pump_mcp_until(cx, &app, |app| {
-        app.mcp_ui.connected.is_none() && !app.mcp_ui.has_worker()
+        app.mcp_ui.connected.is_none()
+            && !app.mcp_ui.has_worker()
+            && app.mcp_ui.status.as_deref() == Some("已断开资料连接。")
     });
     app.read_with(&*cx, |app, _| {
         assert_eq!(app.mcp_ui.status.as_deref(), Some("已断开资料连接。"));
