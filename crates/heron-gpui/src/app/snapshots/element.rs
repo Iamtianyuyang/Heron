@@ -254,7 +254,30 @@ pub(crate) fn short_snapshot_id(id: &str) -> &str {
 }
 
 pub(crate) fn format_snapshot_size(bytes: u64) -> String {
-    format!("{:.2} MiB", bytes as f64 / 1_048_576.0)
+    const KIB: f64 = 1024.0;
+    const MIB: f64 = KIB * 1024.0;
+    const GIB: f64 = MIB * 1024.0;
+    let value = bytes as f64;
+    if value >= GIB {
+        format!("{:.2} GiB", value / GIB)
+    } else if value >= MIB {
+        format!("{:.2} MiB", value / MIB)
+    } else if value >= KIB {
+        format!("{:.1} KiB", value / KIB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+#[test]
+fn snapshot_size_picks_the_readable_unit() {
+    assert_eq!(format_snapshot_size(0), "0 B");
+    assert_eq!(format_snapshot_size(900), "900 B");
+    assert_eq!(format_snapshot_size(1024), "1.0 KiB");
+    assert_eq!(format_snapshot_size(1536), "1.5 KiB");
+    assert_eq!(format_snapshot_size(1_048_576), "1.00 MiB");
+    assert_eq!(format_snapshot_size(106_115_481), "101.20 MiB");
+    assert_eq!(format_snapshot_size(2 * 1024 * 1_048_576), "2.00 GiB");
 }
 
 #[test]
