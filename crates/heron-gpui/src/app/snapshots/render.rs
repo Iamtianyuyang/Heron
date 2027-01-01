@@ -308,7 +308,7 @@ impl HeronApp {
                             div()
                                 .text_size(px(tokens::CAPTION))
                                 .text_color(rgb(tokens::MUTED))
-                                .child(format!("内容 {}", format_snapshot_size(base.bytes))),
+                                .child(format_snapshot_size(base.bytes)),
                         ),
                 )
                 .when_some(base.records.as_ref(), |panel, records| {
