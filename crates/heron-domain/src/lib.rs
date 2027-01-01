@@ -10,10 +10,10 @@ pub mod yaml_guard;
 pub use exclusions::{is_index_excluded_dir, is_runtime_dir, INDEX_ONLY_DIRS, RUNTIME_DIRS};
 pub use failure::{accept_generation, AppError, Conflict, Failure};
 pub use links::{
-    association_identity, compare_code_blocks, compare_evidence, compare_frame_links, compare_frame_ports,
-    compare_links, compare_port_bindings, compare_regions,
-    links_yaml, parse_links, parse_links_lenient, sanitize_frame_link_color, CodeAnchor, CodeBlock,
-    Evidence, FrameEndpoint, FrameLink, FrameOwner, FramePort, FramePortSet, FrameSide, Link, LinksFile,
+    association_identity, compare_code_blocks, compare_evidence, compare_frame_links,
+    compare_frame_ports, compare_links, compare_port_bindings, compare_regions, links_yaml,
+    parse_links, parse_links_lenient, sanitize_frame_link_color, CodeAnchor, CodeBlock, Evidence,
+    FrameEndpoint, FrameLink, FrameOwner, FramePort, FramePortSet, FrameSide, Link, LinksFile,
     PageArea, PortBinding, QuoteAnchor, Region, RegionKind, Review, Role, Source, TheoryAnchor,
     TheoryRange, CUSTOM_PORTS_SCHEMA, DRAWING_SCHEMA, FRAME_LINKS_SCHEMA, LINKS_PATH, LINKS_SCHEMA,
     MAX_FRAME_PORTS, MAX_FRAME_PORTS_PER_OWNER,

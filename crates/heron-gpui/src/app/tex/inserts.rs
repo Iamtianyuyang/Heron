@@ -604,11 +604,8 @@ impl HeronApp {
                 .filter(|(_, _, l, _)| l.region_id.as_deref() == Some(key))
                 .filter(|(_, _, l, _)| self.ordinary_page_wire(&l.id))
                 .filter_map(|((region, index), _, l, _)| {
-                    let hit = heron_app::session::associations::Hit::at(
-                        self.session.as_ref()?,
-                        region,
-                        index,
-                    );
+                    let hit =
+                        heron_app::associations::Hit::at(self.session.as_ref()?, region, index);
                     if self
                         .reading_pair
                         .as_ref()

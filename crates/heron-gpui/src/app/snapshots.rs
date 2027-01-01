@@ -7,8 +7,8 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString,
     Style, TextRun, UTF16Selection, Window,
 };
-use heron_app::inspector::{clamp_char_boundary as clamp_boundary, sanitize_limited};
-use heron_app::snapshots::{diff_rows, SnapshotDiffRow, DIFF_LINE_LIMIT};
+use heron_app::{clamp_char_boundary as clamp_boundary, sanitize_limited};
+use heron_app::{diff_rows, SnapshotDiffRow, DIFF_LINE_LIMIT};
 use heron_app::{ProjectSnapshot, SnapshotChangeKind, SnapshotContext, SnapshotDiff, SnapshotPair};
 
 use super::{

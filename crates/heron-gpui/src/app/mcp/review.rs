@@ -3,8 +3,8 @@
 use super::ask::{caption, heading, TaskState};
 use super::*;
 use crate::app::{design::controls, mcp_selection::area_rect, CenterView};
-use heron_domain::{CodeAnchor, PageArea};
 use heron_domain::clip;
+use heron_domain::{CodeAnchor, PageArea};
 use heron_mcp::crypto::is_uuid_format;
 use heron_mcp::selection_task::{Intent, SelectionAnswer, SelectionPart, SourceRange, MAX_PARTS};
 
@@ -497,9 +497,7 @@ impl HeronApp {
                         cx,
                     )),
             )
-            .child(caption(heron_domain::snapshot_title(
-                &state.job.selection,
-            )))
+            .child(caption(heron_domain::snapshot_title(&state.job.selection)))
             .child(
                 div()
                     .whitespace_normal()

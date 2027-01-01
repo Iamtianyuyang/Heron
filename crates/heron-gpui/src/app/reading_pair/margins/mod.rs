@@ -1,5 +1,5 @@
 use gpui::{CursorStyle, MouseButton, MouseMoveEvent, MouseUpEvent, Point};
-use heron_app::session::MarginChange;
+use heron_app::MarginChange;
 use heron_store::MarginPosition;
 
 use super::*;

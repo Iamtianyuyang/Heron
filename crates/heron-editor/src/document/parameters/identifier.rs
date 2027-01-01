@@ -1,5 +1,5 @@
 use super::{EditorDocument, Position, TextRange};
-use heron_app::session::{is_identifier_continue, is_identifier_start};
+use heron_app::{is_identifier_continue, is_identifier_start};
 
 impl EditorDocument {
     pub fn identifier_at(&self, position: Position) -> Option<TextRange> {

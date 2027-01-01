@@ -439,10 +439,7 @@ mod tests {
             let database = Database::open(&path).unwrap();
             let state = database.ensure_project(&project).unwrap();
             database
-                .initialize_registry(
-                    &state.project_key,
-                    &heron_domain::LinksFile::default(),
-                )
+                .initialize_registry(&state.project_key, &heron_domain::LinksFile::default())
                 .unwrap()
         };
         let before = crate::sha256_hex(&std::fs::read(&path).unwrap());

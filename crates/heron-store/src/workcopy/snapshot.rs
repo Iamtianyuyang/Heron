@@ -145,9 +145,9 @@ fn checked_path(encoded: &str) -> Result<PathBuf, String> {
     let path = decode_relative_path(encoded).ok_or("快照中有无效路径。")?;
     if relative_path(Path::new(""), &path) != encoded
         || path.components().count() > 41
-        || path.iter().any(|item| {
-            !item.to_str().is_some_and(component) || heron_domain::is_runtime_dir(item)
-        })
+        || path
+            .iter()
+            .any(|item| !item.to_str().is_some_and(component) || heron_domain::is_runtime_dir(item))
     {
         return Err("快照中有不支持的路径。".into());
     }

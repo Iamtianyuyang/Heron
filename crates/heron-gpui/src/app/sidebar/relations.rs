@@ -1,7 +1,7 @@
 //! The paper index stays in place when changing implementation. Only the lower
 //! list is replaced. Both lists are projections of the same versioned registry.
 use super::*;
-use heron_app::session::associations::{Hit, Version};
+use heron_app::associations::{Hit, Version};
 use heron_domain::Region;
 
 mod keyboard;

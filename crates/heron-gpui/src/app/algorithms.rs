@@ -1,6 +1,4 @@
-use heron_app::inspector::{
-    clamp_char_boundary as clamp_boundary, sanitize_single_line, single_line_display,
-};
+use heron_app::{clamp_char_boundary as clamp_boundary, sanitize_single_line, single_line_display};
 
 use std::ops::Range;
 use std::path::Path;

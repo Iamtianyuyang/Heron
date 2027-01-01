@@ -1,8 +1,8 @@
 use std::fs;
 
 use gpui::TestAppContext;
-use heron_domain::{LinksFile, LINKS_PATH};
 use heron_domain::links_yaml;
+use heron_domain::{LinksFile, LINKS_PATH};
 
 use super::*;
 use crate::app::tests::{click, pump_visual_until, setup_pdf_project, setup_project};

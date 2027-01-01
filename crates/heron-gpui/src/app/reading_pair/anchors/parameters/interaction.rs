@@ -142,7 +142,7 @@ impl HeronApp {
                 if i != target || link.id != id || self.paper_label(link).is_none() {
                     return None;
                 }
-                heron_app::session::associations::Hit::at(session, region, i)
+                heron_app::associations::Hit::at(session, region, i)
             })();
             if let Some(hit) = remote {
                 self.navigate_association(hit, None, cx);

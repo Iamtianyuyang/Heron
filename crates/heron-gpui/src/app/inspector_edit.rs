@@ -16,11 +16,11 @@ use super::{
     role_label, HeronApp, Tone, PALETTE,
 };
 
-use heron_app::inspector::{
+use heron_app::{
     clamp_char_boundary, generate_record_id, sanitize_single_line, single_line_display,
     truncate_utf8_bytes, MAX_LABEL_BYTES, MAX_NOTE_BYTES, MAX_SUMMARY_BYTES, REGION_KINDS, ROLES,
 };
-pub(super) use heron_app::inspector::{InspectorEdit, InspectorField};
+pub(super) use heron_app::{InspectorEdit, InspectorField};
 
 fn unused_region_tone(regions: &[Region]) -> u8 {
     for tone in 0..PALETTE.len() as u8 {

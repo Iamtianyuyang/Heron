@@ -1,5 +1,5 @@
 use super::*;
-use heron_app::session::{PaperBlockReceipt, PaperBlockWrite};
+use heron_app::{PaperBlockReceipt, PaperBlockWrite};
 
 impl HeronApp {
     pub(super) fn start_link_write(

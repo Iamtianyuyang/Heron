@@ -2,8 +2,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use heron_app::{list_directory, open_project, read_text_file, AppError};
-use heron_domain::{CodeBlock, Link, LinksFile, LINKS_PATH};
 use heron_domain::links_yaml;
+use heron_domain::{CodeBlock, Link, LinksFile, LINKS_PATH};
 use tempfile::tempdir;
 
 fn legacy_contract_file() -> LinksFile {

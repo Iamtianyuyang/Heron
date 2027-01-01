@@ -43,7 +43,7 @@ fn complete_settings_traversal_includes_switches_and_returns_by_shift_tab(cx: &m
         Some(before)
     );
     assert_eq!(
-        heron_app::settings::load_ui_settings(&data)
+        heron_app::load_ui_settings(&data)
             .unwrap()
             .settings
             .reduce_motion,
@@ -89,9 +89,7 @@ fn code_font_size_is_interactive_independent_and_resets_to_auto(cx: &mut TestApp
         view.run_until_parked();
         assert_eq!(app.read_with(&*view, |app, _| app.code_font_size()), 16.);
         assert_eq!(
-            heron_app::settings::load_ui_settings(&data)
-                .unwrap()
-                .code_font,
+            heron_app::load_ui_settings(&data).unwrap().code_font,
             Some(16)
         );
         assert!(
@@ -118,12 +116,7 @@ fn code_font_size_is_interactive_independent_and_resets_to_auto(cx: &mut TestApp
         app.read_with(&*view, |app, _| app.code_font_size()),
         crate::app::design::tokens::CODE
     );
-    assert_eq!(
-        heron_app::settings::load_ui_settings(&data)
-            .unwrap()
-            .code_font,
-        None
-    );
+    assert_eq!(heron_app::load_ui_settings(&data).unwrap().code_font, None);
     assert!(view.debug_bounds("settings-save-error").is_none());
 }
 
@@ -220,7 +213,7 @@ fn tool_slots_choose_skins_independently_and_import_single_icons(cx: &mut TestAp
             assert!(app.settings_error.is_none());
         });
         assert_eq!(
-            heron_app::settings::load_tool_style(&data, index).unwrap(),
+            heron_app::load_tool_style(&data, index).unwrap(),
             (key.to_string(), None)
         );
         assert_eq!(
@@ -359,15 +352,15 @@ fn imported_skin_survives_source_removal_and_bad_input_preserves_selection(
     assert_eq!(digest, heron_store::sha256_hex(bytes));
     assert!(view.debug_bounds("skin-0-custom").is_some());
     assert_eq!(
-        heron_app::settings::load_tool_style(&data, 0).unwrap(),
+        heron_app::load_tool_style(&data, 0).unwrap(),
         ("custom".to_string(), Some(digest.clone()))
     );
     assert_eq!(
-        heron_app::settings::load_tool_style(&data, 1).unwrap(),
+        heron_app::load_tool_style(&data, 1).unwrap(),
         ("sage".to_string(), None)
     );
     assert_eq!(
-        heron_app::settings::load_tool_style(&data, 2).unwrap(),
+        heron_app::load_tool_style(&data, 2).unwrap(),
         ("brass".to_string(), None)
     );
     let managed = data.join("tool-skins").join(format!("{digest}.png"));
@@ -396,7 +389,7 @@ fn imported_skin_survives_source_removal_and_bad_input_preserves_selection(
         assert!(app.tool_library[2].custom.is_none());
     });
     assert_eq!(
-        heron_app::settings::load_tool_style(&data, 0).unwrap(),
+        heron_app::load_tool_style(&data, 0).unwrap(),
         ("plain".to_string(), Some(digest.clone()))
     );
 
@@ -412,11 +405,11 @@ fn imported_skin_survives_source_removal_and_bad_input_preserves_selection(
         assert!(app.settings_error.is_none());
     });
     assert_eq!(
-        heron_app::settings::load_tool_style(&data, 1).unwrap(),
+        heron_app::load_tool_style(&data, 1).unwrap(),
         ("sage".to_string(), None)
     );
     assert_eq!(
-        heron_app::settings::load_tool_style(&data, 3).unwrap(),
+        heron_app::load_tool_style(&data, 3).unwrap(),
         ("brass".to_string(), None)
     );
 
@@ -438,11 +431,11 @@ fn imported_skin_survives_source_removal_and_bad_input_preserves_selection(
         assert!(app.tool_library[2].custom.is_none());
     });
     assert_eq!(
-        heron_app::settings::load_tool_style(&data, 0).unwrap(),
+        heron_app::load_tool_style(&data, 0).unwrap(),
         ("plain".to_string(), Some(digest.clone()))
     );
     assert_eq!(
-        heron_app::settings::load_tool_style(&data, 1).unwrap(),
+        heron_app::load_tool_style(&data, 1).unwrap(),
         ("sage".to_string(), None)
     );
 
@@ -455,7 +448,7 @@ fn imported_skin_survives_source_removal_and_bad_input_preserves_selection(
         assert_eq!(app.tool_library[1].key, "sage");
     });
     assert_eq!(
-        heron_app::settings::load_tool_style(&data, 0).unwrap(),
+        heron_app::load_tool_style(&data, 0).unwrap(),
         ("custom".to_string(), Some(digest.clone()))
     );
 }
@@ -472,13 +465,13 @@ fn reduce_motion_toggle_applies_to_the_app_and_persists(cx: &mut TestAppContext)
         app.read_with(&*view, |app, _| app.ui_settings.reduce_motion),
         Some(after)
     );
-    let stored = heron_app::settings::load_ui_settings(&data).expect("read back");
+    let stored = heron_app::load_ui_settings(&data).expect("read back");
     assert_eq!(stored.settings.reduce_motion, Some(after));
     assert!(!stored.damaged);
     // 再点一次回到相反值，并且仍旧落盘。
     click(view, "settings-reduce-motion");
     assert_eq!(view.update(|_, cx| cx.reduce_motion()), before);
-    let stored = heron_app::settings::load_ui_settings(&data).expect("read back");
+    let stored = heron_app::load_ui_settings(&data).expect("read back");
     assert_eq!(stored.settings.reduce_motion, Some(before));
 }
 
@@ -497,7 +490,7 @@ fn mcp_toggle_closes_the_gate_persists_and_explains_in_the_panel(cx: &mut TestAp
         !app.read_with(&*view, |app, _| app.ui_settings.mcp_connection_allowed),
         "开关应关掉闸"
     );
-    let stored = heron_app::settings::load_ui_settings(&fixture.data).expect("read back");
+    let stored = heron_app::load_ui_settings(&fixture.data).expect("read back");
     assert!(!stored.settings.mcp_connection_allowed);
 
     // MCP 面板里要看得到原因，但没有第二个开关（面板挂在阅读台，先回文档视图）。
@@ -509,7 +502,7 @@ fn mcp_toggle_closes_the_gate_persists_and_explains_in_the_panel(cx: &mut TestAp
     click(view, "btn-view-settings");
     click(view, "settings-mcp-allowed");
     assert!(app.read_with(&*view, |app, _| app.ui_settings.mcp_connection_allowed));
-    let stored = heron_app::settings::load_ui_settings(&fixture.data).expect("read back");
+    let stored = heron_app::load_ui_settings(&fixture.data).expect("read back");
     assert!(stored.settings.mcp_connection_allowed);
 }
 
@@ -520,24 +513,24 @@ fn title_bar_style_persists_and_marks_restart(cx: &mut TestAppContext) {
     // 默认自绘。
     assert_eq!(
         app.read_with(&*view, |app, _| app.ui_settings.title_bar_style),
-        heron_app::settings::TitleBarStyle::Custom
+        heron_app::TitleBarStyle::Custom
     );
     click(view, "settings-nav-1");
     click(view, "settings-titlebar-system");
     assert_eq!(
         app.read_with(&*view, |app, _| app.ui_settings.title_bar_style),
-        heron_app::settings::TitleBarStyle::System
+        heron_app::TitleBarStyle::System
     );
-    let stored = heron_app::settings::load_ui_settings(&data).expect("read back");
+    let stored = heron_app::load_ui_settings(&data).expect("read back");
     assert_eq!(
         stored.settings.title_bar_style,
-        heron_app::settings::TitleBarStyle::System
+        heron_app::TitleBarStyle::System
     );
     click(view, "settings-titlebar-custom");
-    let stored = heron_app::settings::load_ui_settings(&data).expect("read back");
+    let stored = heron_app::load_ui_settings(&data).expect("read back");
     assert_eq!(
         stored.settings.title_bar_style,
-        heron_app::settings::TitleBarStyle::Custom
+        heron_app::TitleBarStyle::Custom
     );
 }
 
@@ -589,7 +582,7 @@ fn window_controls_exist_only_with_the_custom_title_bar(cx: &mut TestAppContext)
     assert!(view.debug_bounds("window-controls").is_none());
 
     app.update(view, |app, cx| {
-        app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::Custom);
+        app.note_live_title_bar_style(heron_app::TitleBarStyle::Custom);
         cx.notify();
     });
     view.run_until_parked();
@@ -626,7 +619,7 @@ fn window_controls_exist_only_with_the_custom_title_bar(cx: &mut TestAppContext)
 fn resize_hot_zones_never_cover_the_window_controls(cx: &mut TestAppContext) {
     let (_temp, _data, app, view) = open_without_project(cx);
     app.update(view, |app, cx| {
-        app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::Custom);
+        app.note_live_title_bar_style(heron_app::TitleBarStyle::Custom);
         cx.notify();
     });
     view.run_until_parked();
@@ -700,7 +693,7 @@ fn reading_desk_reaches_settings_from_the_global_bar(cx: &mut TestAppContext) {
 fn settings_page_only_claims_restart_when_the_live_bar_differs(cx: &mut TestAppContext) {
     let (_temp, _data, app, view) = open_without_project(cx);
     app.update(view, |app, cx| {
-        app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::Custom);
+        app.note_live_title_bar_style(heron_app::TitleBarStyle::Custom);
         cx.notify();
     });
     view.run_until_parked();
@@ -724,7 +717,7 @@ fn standalone_pdf_keeps_window_controls_in_the_global_bar(cx: &mut TestAppContex
     let (app, view) = cx.add_window_view(move |_, cx| HeronApp::new(Some(project), data, cx));
     view.simulate_resize(size(px(1280.), px(800.)));
     app.update(view, |app, cx| {
-        app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::Custom);
+        app.note_live_title_bar_style(heron_app::TitleBarStyle::Custom);
         app.open_document("papers/fixture.pdf", cx);
         cx.notify();
     });
@@ -777,7 +770,7 @@ fn standalone_pdf_keeps_window_controls_in_the_global_bar(cx: &mut TestAppContex
 
     // 系统标题栏模式下这条顶栏同样不该画窗口按钮。
     app.update(view, |app, cx| {
-        app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::System);
+        app.note_live_title_bar_style(heron_app::TitleBarStyle::System);
         cx.notify();
     });
     view.run_until_parked();
@@ -914,7 +907,7 @@ fn top_bar_holds_every_control_inside_the_frame_across_scale_and_nav_font(cx: &m
         cx.add_window_view(move |_, cx| HeronApp::new(Some(fixture.project), fixture.data, cx));
     view.simulate_resize(size(px(1440.), px(900.)));
     app.update_in(view, |app, _, cx| {
-        app.note_live_title_bar_style(heron_app::settings::TitleBarStyle::Custom);
+        app.note_live_title_bar_style(heron_app::TitleBarStyle::Custom);
         app.open_document("papers/fixture.pdf", cx)
     });
     pump_visual_until(view, &app, |app| page_loaded(app, 0));

@@ -12,14 +12,14 @@ use gpui::{
     LayoutId, ListAlignment, ListState, PaintQuad, Pixels, Render, RenderImage, ScrollHandle,
     ShapedLine, SharedString, Style, TextRun, UTF16Selection, UniformListScrollHandle, Window,
 };
-use heron_app::startup::resolve_project_path;
-use heron_app::text::{normalize_path, truncate_chars as truncate_text};
+use heron_app::resolve_project_path;
 use heron_app::{
     code_language_label, code_symbol_kind_label, open_project, CodeMemory, CodeSymbolKind,
     PathSearchEntry, ProjectSession, RegionSearchHit, SearchHit,
 };
+use heron_app::{normalize_path, truncate_chars as truncate_text};
 
-pub use heron_app::startup::initial_project;
+pub use heron_app::initial_project;
 use heron_domain::{Link, RegionKind};
 use heron_editor::{EditorDocument, Position, TextRange};
 use heron_markdown::MarkdownModel;
@@ -304,7 +304,7 @@ use shell::ShellMenu;
 
 #[derive(Clone, Debug)]
 enum SearchResult {
-    Association(heron_app::session::associations::Hit),
+    Association(heron_app::associations::Hit),
     Path(PathSearchEntry),
     Region(RegionSearchHit),
     Content(SearchHit),
@@ -495,7 +495,7 @@ pub struct HeronApp {
     mcp_focus: FocusHandle,
     mcp_ui: McpUiState,
     /// 应用级界面设置（data_dir/config.json 里的三个键），设置页读写的就是它。
-    ui_settings: heron_app::settings::UiSettings,
+    ui_settings: heron_app::UiSettings,
     /// 当前工具皮肤（内置或自定义图集），设置页切换的就是它。
     tool_library: [tool_skins::library::Library; 4],
     tool_importing: Option<usize>,
@@ -504,7 +504,7 @@ pub struct HeronApp {
     settings_data_dir_error: Option<String>,
     settings_section: usize,
     /// 当前窗口实际使用的标题栏样式（main.rs 建窗时告诉 app），用来判断「重启后生效」。
-    window_title_bar_style: heron_app::settings::TitleBarStyle,
+    window_title_bar_style: heron_app::TitleBarStyle,
     code_memory: Arc<CodeMemory>,
     writing_generation: u64,
     writing_title_focus: FocusHandle,
@@ -581,7 +581,7 @@ impl HeronApp {
             let _ = scroll_weak.update(cx, |app, cx| app.on_markdown_scroll(index, cx));
         });
         let (ui_settings, sidebar_open, settings_damaged, settings_error, nav_font, code_font) =
-            match heron_app::settings::load_ui_settings(&data_dir) {
+            match heron_app::load_ui_settings(&data_dir) {
                 Ok(loaded) => (
                     loaded.settings,
                     loaded.reading_sidebar_open,
@@ -591,7 +591,7 @@ impl HeronApp {
                     loaded.code_font.map(f32::from),
                 ),
                 Err(error) => (
-                    heron_app::settings::UiSettings::default(),
+                    heron_app::UiSettings::default(),
                     None,
                     false,
                     Some(format!("无法读取设置：{error}")),
@@ -700,7 +700,7 @@ impl HeronApp {
             settings_error,
             settings_data_dir_error: None,
             settings_section: 0,
-            window_title_bar_style: heron_app::settings::TitleBarStyle::System,
+            window_title_bar_style: heron_app::TitleBarStyle::System,
             code_memory,
             writing_generation: 0,
             writing_title_focus: cx.focus_handle().tab_stop(true),
@@ -8164,11 +8164,11 @@ fn rendered_page_image(rendered: RenderedPage) -> Result<Arc<RenderImage>, Strin
 }
 
 fn paper_pdf(session: &ProjectSession) -> Option<String> {
-    heron_app::startup::paper_pdf(session)
+    heron_app::paper_pdf(session)
 }
 
 fn theory_markdown(session: &ProjectSession) -> Option<String> {
-    heron_app::startup::theory_markdown(session)
+    heron_app::theory_markdown(session)
 }
 
 fn cursor_position_for(editor: &EditorDocument, anchor: Option<Position>) -> Position {

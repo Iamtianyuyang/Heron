@@ -1,6 +1,6 @@
 use super::*;
-use heron_domain::PageArea;
 use heron_domain::Failure;
+use heron_domain::PageArea;
 use heron_store::sha256_hex;
 
 mod blocks;

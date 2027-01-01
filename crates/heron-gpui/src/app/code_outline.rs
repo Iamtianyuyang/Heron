@@ -7,8 +7,8 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString,
     TextRun, UTF16Selection, Window,
 };
-use heron_app::inspector::clamp_char_boundary as clamp_boundary;
-use heron_app::inspector::sanitize_single_line;
+use heron_app::clamp_char_boundary as clamp_boundary;
+use heron_app::sanitize_single_line;
 use heron_app::{
     code_language_label, extract_code_symbols, filter_code_symbols, has_cbm_source_extension,
     outline_report_from_memory, CodeSymbol, CodeSymbolKind, CodeSymbolLanguage, CodeSymbolReport,

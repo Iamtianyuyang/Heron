@@ -29,8 +29,7 @@ fn flash_first_use_opens_the_first_link_after_the_cover_but_honors_saved_pages(
 ) {
     let fixture = flash_project();
     let path = fixture.project.join(LINKS_PATH);
-    let mut registry =
-        heron_domain::parse_links(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut registry = heron_domain::parse_links(&fs::read_to_string(&path).unwrap()).unwrap();
     // Reproduce a fresh export with an explicit code block. An inferred
     // unlinked pair must not take precedence over its real saved wire.
     registry

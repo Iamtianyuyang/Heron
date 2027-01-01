@@ -17,7 +17,7 @@ impl HeronApp {
                 pair.sidebar_open = !pair.sidebar_open;
                 self.sidebar.reading_open = Some(pair.sidebar_open);
                 if let Err(error) =
-                    heron_app::settings::save_reading_sidebar(&self.data_dir, pair.sidebar_open)
+                    heron_app::save_reading_sidebar(&self.data_dir, pair.sidebar_open)
                 {
                     self.status = Status {
                         tone: Tone::Warn,

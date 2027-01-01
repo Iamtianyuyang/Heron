@@ -1,6 +1,6 @@
 use super::*;
-use heron_domain::{CodeAnchor, PageArea, Role, TheoryAnchor, DRAWING_SCHEMA};
 use heron_domain::Failure;
+use heron_domain::{CodeAnchor, PageArea, Role, TheoryAnchor, DRAWING_SCHEMA};
 
 pub(super) fn pair(region_id: &str, link_id: &str) -> (Region, Link) {
     let mut paper = region(region_id, None);

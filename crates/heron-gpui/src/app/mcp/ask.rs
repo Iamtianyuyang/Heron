@@ -198,9 +198,7 @@ impl HeronApp {
                 } else {
                     task_title(state.job.intent)
                 }))
-                .child(caption(heron_domain::snapshot_title(
-                    &state.job.selection,
-                )));
+                .child(caption(heron_domain::snapshot_title(&state.job.selection)));
             if state.expired() {
                 return panel
                     .child(caption("任务已过期，外部 AI 不能再检索本次源码。"))

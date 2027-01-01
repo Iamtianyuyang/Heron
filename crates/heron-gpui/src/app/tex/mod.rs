@@ -106,12 +106,12 @@ struct Manuscript {
 }
 struct Preview {
     text: String,
-    build: Arc<heron_app::latex::Build>,
+    build: Arc<heron_app::Build>,
     pdf: Arc<PdfDocument>,
     image: Arc<RenderImage>,
     page: usize,
     zoom: f32,
-    spot: Option<heron_app::latex::Location>,
+    spot: Option<heron_app::Location>,
     scroll: ScrollHandle,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]

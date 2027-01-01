@@ -235,11 +235,7 @@ fn custom_ports_stay_enabled_and_move_across_edges_with_escape_cancel(cx: &mut T
     });
 }
 
-fn region_port_by_id(
-    app: &HeronApp,
-    region_id: &str,
-    port_id: &str,
-) -> heron_domain::FramePort {
+fn region_port_by_id(app: &HeronApp, region_id: &str, port_id: &str) -> heron_domain::FramePort {
     region_custom_ports(app, region_id)
         .into_iter()
         .find(|port| port.id == port_id)

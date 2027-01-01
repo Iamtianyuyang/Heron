@@ -2,7 +2,7 @@ use super::*;
 use code_resize::{ResizeBand, ResizeEdge, ResizeHandle};
 use density::Stroke;
 use gpui::{CursorStyle, Hitbox, HitboxBehavior};
-use heron_app::session::associations::Hit as AssociationHit;
+use heron_app::associations::Hit as AssociationHit;
 use heron_app::StrokeMode;
 use heron_domain::LinksFile;
 use paths::Curve;

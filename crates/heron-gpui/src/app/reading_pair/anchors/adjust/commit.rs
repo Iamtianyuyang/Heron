@@ -1,5 +1,5 @@
 use super::*;
-use heron_app::session::PdfAreaReceipt;
+use heron_app::PdfAreaReceipt;
 
 impl HeronApp {
     pub(super) fn verify_frame_change(

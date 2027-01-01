@@ -1,6 +1,6 @@
 use super::*;
-use heron_domain::{FrameEndpoint, FrameOwner, FrameSide};
 use heron_domain::Failure;
+use heron_domain::{FrameEndpoint, FrameOwner, FrameSide};
 
 fn commit_block(session: &mut ProjectSession, mut edit: BlockEdit) -> ProjectState {
     let revision = session.state().registry_revision;

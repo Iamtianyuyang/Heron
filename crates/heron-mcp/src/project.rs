@@ -7,8 +7,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use heron_domain::{CodeAnchor, Link, PageArea};
 use heron_domain::parse_project_manifest;
+use heron_domain::{CodeAnchor, Link, PageArea};
 use heron_pdf::{NormalizedRect, PageText, PdfDocument};
 use serde_json::{json, Map, Value};
 

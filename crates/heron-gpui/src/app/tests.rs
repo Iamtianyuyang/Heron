@@ -10,8 +10,8 @@ use heron_app::{
     CodeSymbolKind, CodeSymbolLanguage, ModuleStatus, Outline, OutlineSymbol,
     DRAFT_CONFLICT_MESSAGE, DRAFT_EXISTS_MESSAGE, INVALID_DRAFT_TITLE_MESSAGE,
 };
-use heron_domain::{CodeBlock, Evidence, LinksFile, PageArea, RegionKind, Role, LINKS_PATH};
 use heron_domain::links_yaml;
+use heron_domain::{CodeBlock, Evidence, LinksFile, PageArea, RegionKind, Role, LINKS_PATH};
 use heron_markdown::BlockKind;
 
 use super::algorithms::{CandidateLookupResult, CandidateSource};

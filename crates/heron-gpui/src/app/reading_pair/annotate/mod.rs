@@ -652,7 +652,7 @@ impl HeronApp {
     fn finish_queued_annotation(
         &mut self,
         token: u64,
-        result: Result<heron_app::session::AnnotationReceipt, heron_app::AppError>,
+        result: Result<heron_app::AnnotationReceipt, heron_app::AppError>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {

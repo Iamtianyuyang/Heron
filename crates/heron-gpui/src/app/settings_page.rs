@@ -6,7 +6,7 @@
 use std::path::Path;
 
 use gpui::{div, prelude::*, px, rgb, rgba, AnyElement, ClickEvent, Context, FontWeight, Role};
-use heron_app::settings::TitleBarStyle;
+use heron_app::TitleBarStyle;
 
 use super::design::{icons::Icon, tokens};
 use super::sidebar::NavigationTip;
@@ -41,12 +41,8 @@ impl HeronApp {
     }
 
     /// 落盘成功才更新内存，失败保留原值并置错误横幅。
-    fn apply_ui_settings(
-        &mut self,
-        next: heron_app::settings::UiSettings,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        match heron_app::settings::save_ui_settings(&self.data_dir, &next) {
+    fn apply_ui_settings(&mut self, next: heron_app::UiSettings, cx: &mut Context<Self>) -> bool {
+        match heron_app::save_ui_settings(&self.data_dir, &next) {
             Ok(()) => {
                 self.ui_settings = next;
                 self.settings_error = None;
@@ -63,7 +59,7 @@ impl HeronApp {
 
     /// 先落盘再改字号：写失败时保留原值，界面与实际配置不会漂移。
     pub(in crate::app) fn set_code_font_size(&mut self, size: Option<u8>, cx: &mut Context<Self>) {
-        match heron_app::settings::save_code_font_size(&self.data_dir, size) {
+        match heron_app::save_code_font_size(&self.data_dir, size) {
             Ok(()) => {
                 self.code_font = size.map(f32::from);
                 self.settings_error = None;
@@ -189,8 +185,7 @@ impl HeronApp {
                                     label,
                                     self.nav_font == value as f32,
                                     move |a, cx| {
-                                        match heron_app::settings::save_nav_font(&a.data_dir, value)
-                                        {
+                                        match heron_app::save_nav_font(&a.data_dir, value) {
                                             Ok(()) => {
                                                 a.nav_font = value as f32;
                                                 a.settings_error = None

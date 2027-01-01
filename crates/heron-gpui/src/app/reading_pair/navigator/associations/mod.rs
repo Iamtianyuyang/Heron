@@ -1,5 +1,5 @@
 use super::*;
-use heron_app::session::associations::{Hit, Index, Version};
+use heron_app::associations::{Hit, Index, Version};
 
 mod activate;
 #[cfg(test)]

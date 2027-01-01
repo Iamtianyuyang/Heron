@@ -1,6 +1,6 @@
 use super::*;
 use crate::app::{canvas::CanvasPoint, canvas_ui::wire_path};
-use heron_app::session::associations::Hit as AssociationHit;
+use heron_app::associations::Hit as AssociationHit;
 
 pub(super) struct Port {
     from: gpui::Point<Pixels>,

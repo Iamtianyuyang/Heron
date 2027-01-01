@@ -44,10 +44,10 @@ fn main() {
     let project = initial_project(&data_dir);
     // 标题栏样式在建窗参数阶段就要定，晚了会先闪一下另一种模式。
     // 默认自绘（不显示系统标题栏）；设置页可切回系统，重启后生效。
-    let title_bar_style = heron_app::settings::load_ui_settings(&data_dir)
+    let title_bar_style = heron_app::load_ui_settings(&data_dir)
         .map(|loaded| loaded.settings.title_bar_style)
         .unwrap_or_default();
-    let custom_chrome = title_bar_style == heron_app::settings::TitleBarStyle::Custom;
+    let custom_chrome = title_bar_style == heron_app::TitleBarStyle::Custom;
     application().run(move |cx: &mut gpui::App| {
         let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
         cx.open_window(

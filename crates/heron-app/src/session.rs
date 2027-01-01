@@ -702,11 +702,11 @@ mod tests {
 
     use std::fs;
 
+    use heron_domain::links_yaml;
+    use heron_domain::Failure;
     use heron_domain::{
         LinksFile, QuoteAnchor, Region, RegionKind, Review, Source, TheoryRange, LINKS_PATH,
     };
-    use heron_domain::links_yaml;
-    use heron_domain::Failure;
     use heron_store::{Database, MarginPosition, WorkspaceError};
     use tempfile::tempdir;
 

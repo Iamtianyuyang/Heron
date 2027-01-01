@@ -1,7 +1,7 @@
 //! A canvas visit borrows the document. Keep the actual source editor, split
 //! and paper anchors together, just as the writing workspace parks its editor.
 use super::*;
-use heron_app::session::associations::Hit;
+use heron_app::associations::Hit;
 
 pub(in crate::app) struct CanvasPair {
     pair: ReadingPair,

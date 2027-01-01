@@ -224,7 +224,7 @@ impl HeronApp {
     fn finish_paper_head(
         &mut self,
         head: &Arc<Region>,
-        result: Result<heron_app::session::PaperBlockReceipt, heron_app::AppError>,
+        result: Result<heron_app::PaperBlockReceipt, heron_app::AppError>,
         cx: &mut Context<Self>,
     ) {
         let current = self.paper_queue().is_some_and(|queue| queue.current(self));

@@ -7,12 +7,12 @@
 //! into a channel row.
 
 use heron_domain::{
-    CodeAnchor, FrameLink, Link, LinksFile, PageArea, QuoteAnchor, Region, TheoryAnchor,
-};
-use heron_domain::{
     link_pair_label, theory_item_label, CodeAnchorView, CodeOrigin, CodeRangeItem,
     CurrentSelectionSnapshot, FrameLinkItem, LinkItem, LinkOrigin, QuoteView, SelectionCodeRef,
     SelectionPairing, SelectionPaperRef, TheoryAnchorView, TheoryOrigin, TheoryRangeItem,
+};
+use heron_domain::{
+    CodeAnchor, FrameLink, Link, LinksFile, PageArea, QuoteAnchor, Region, TheoryAnchor,
 };
 use heron_pdf::NormalizedRect;
 
@@ -539,8 +539,8 @@ impl HeronApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use heron_domain::{Review, Role, Source, TheoryRange};
     use heron_domain::TheoryOrigin;
+    use heron_domain::{Review, Role, Source, TheoryRange};
 
     fn area(page: u32) -> PageArea {
         PageArea {

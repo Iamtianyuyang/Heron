@@ -1,5 +1,5 @@
-use heron_app::inspector::clamp_char_boundary;
-use heron_app::inspector::sanitize_single_line;
+use heron_app::clamp_char_boundary;
+use heron_app::sanitize_single_line;
 
 use std::collections::HashSet;
 use std::ops::Range;
@@ -12,8 +12,8 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString,
     Style, TextRun, UTF16Selection, Window,
 };
-use heron_domain::{Region, Review};
 use heron_domain::{encode_selection_material, CurrentSelectionSnapshot};
+use heron_domain::{Region, Review};
 use heron_mcp::desktop::{inspect_pairing, DesktopChannel, DesktopMaterial, DesktopSnapshot};
 use heron_mcp::desktop_worker::{spawn as spawn_mcp_worker, McpCommand, McpEvent, McpWorker};
 

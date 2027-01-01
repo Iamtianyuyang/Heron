@@ -7,7 +7,7 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, SharedString, Style,
     TextRun, UTF16Selection, Window,
 };
-use heron_app::inspector::{
+use heron_app::{
     clamp_char_boundary as clamp_boundary, sanitize_single_line as sanitize_title_input,
 };
 use heron_app::{

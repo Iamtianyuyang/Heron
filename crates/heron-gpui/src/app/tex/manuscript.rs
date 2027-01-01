@@ -1,5 +1,5 @@
 use super::*;
-use heron_app::latex::{self, Location};
+use heron_app::{self, Location};
 
 fn raster(pdf: &PdfDocument, page: usize) -> Result<Arc<RenderImage>, String> {
     rendered_page_image(
@@ -145,7 +145,7 @@ impl HeronApp {
         cx.notify();
         let state = d.field.state.clone();
         let job = cx.background_executor().spawn(async move {
-            let mut build = latex::compile(&text, xetex)?;
+            let mut build = heron_app::compile(&text, xetex)?;
             let pdf = PdfDocument::from_bytes(std::mem::take(&mut build.pdf))
                 .map_err(|e| e.to_string())?;
             let image = raster(&pdf, 0)?;

@@ -1,5 +1,5 @@
 use super::*;
-use heron_app::session::MarginPositionReceipt;
+use heron_app::MarginPositionReceipt;
 use std::collections::VecDeque;
 
 const LIMIT: usize = 8;
