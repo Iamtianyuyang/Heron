@@ -1,5 +1,5 @@
-use super::*;
 use super::math::*;
+use super::*;
 
 #[test]
 fn math_alphabets_preserve_special_glyphs_and_non_letters() {
