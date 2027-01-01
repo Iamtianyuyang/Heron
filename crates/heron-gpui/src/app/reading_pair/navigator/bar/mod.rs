@@ -335,7 +335,7 @@ impl HeronApp {
                                 },
                             ))
                         })
-                        .child(format!("{count} 处关联"))
+                        .child(format!("全文 {count} 处关联"))
                         .child(Icon::Chevron.draw(13., tokens::MUTED)),
                 )
                 .aria_label(format!("整篇论文有 {count} 处关联，切换对照详情"))
