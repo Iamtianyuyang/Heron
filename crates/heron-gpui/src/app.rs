@@ -12,15 +12,21 @@ use gpui::{
     LayoutId, ListAlignment, ListState, PaintQuad, Pixels, Render, RenderImage, ScrollHandle,
     ShapedLine, SharedString, Style, TextRun, UTF16Selection, UniformListScrollHandle, Window,
 };
+use heron_app::startup::resolve_project_path;
+use heron_app::text::{normalize_path, truncate_chars as truncate_text};
 use heron_app::{
     code_language_label, code_symbol_kind_label, open_project, CodeMemory, CodeSymbolKind,
     PathSearchEntry, ProjectSession, RegionSearchHit, SearchHit,
 };
+
+pub use heron_app::startup::initial_project;
 use heron_domain::links::{Link, RegionKind};
 use heron_editor::{EditorDocument, Position, TextRange};
 use heron_markdown::MarkdownModel;
 use heron_pdf::{NormalizedRect, PageText, PdfDocument, RenderOptions, RenderedPage};
-use heron_store::{Database, HistoryEntityKind, HistoryEntry, ReadingPosition, ReadingSelection};
+#[cfg(test)]
+use heron_store::Database;
+use heron_store::{HistoryEntityKind, HistoryEntry, ReadingPosition, ReadingSelection};
 
 mod algorithms;
 mod canvas;
@@ -533,24 +539,6 @@ pub struct HeronApp {
     pending_reading_selection: Option<ReadingSelection>,
     restoring_reading: bool,
     reading_generation: u64,
-}
-
-pub fn initial_project(data_dir: &Path) -> Option<PathBuf> {
-    if let Some(argument) = std::env::args().skip(1).find(|arg| !arg.starts_with('-')) {
-        return Some(PathBuf::from(argument));
-    }
-    if let Some(path) = std::env::var_os("HERON_PROJECT") {
-        return Some(PathBuf::from(path));
-    }
-    let database = Database::open(data_dir.join("heron.db")).ok()?;
-    database
-        .recent_projects(10)
-        .ok()?
-        .into_iter()
-        .find_map(|(_, root)| {
-            let path = PathBuf::from(root);
-            path.is_dir().then_some(path)
-        })
 }
 
 impl HeronApp {
@@ -1407,7 +1395,7 @@ impl HeronApp {
     fn open_pdf(&mut self, path: String, cx: &mut Context<Self>) {
         let generation = self.pdf_generation;
         let restoring = self.restoring_reading;
-        let full_path = match resolve_pdf_path(self.session.as_ref(), &path) {
+        let full_path = match resolve_project_path(self.session.as_ref(), &path) {
             Ok(resolved) => resolved,
             Err(error) => {
                 if let Some(document) = &mut self.document {
@@ -8175,68 +8163,12 @@ fn rendered_page_image(rendered: RenderedPage) -> Result<Arc<RenderImage>, Strin
     Ok(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
 }
 
-fn resolve_pdf_path(session: Option<&ProjectSession>, path: &str) -> Result<PathBuf, String> {
-    let session = session.ok_or_else(|| "项目尚未打开".to_string())?;
-    let full_path = std::fs::canonicalize(session.root().join(path))
-        .map_err(|error| format!("无法打开 PDF {path}：{error}"))?;
-    if !full_path.starts_with(session.root()) || !full_path.is_file() {
-        return Err(format!("PDF 路径不在当前项目内：{path}"));
-    }
-    Ok(full_path)
-}
-
-/// 启动首屏优先打开的论文：`papers/` 下第一份存在的 PDF。
-/// 当前项目中已有区域的那份优先（说明它是被用过的论文），其余按文件名排序。
 fn paper_pdf(session: &ProjectSession) -> Option<String> {
-    let listing = session.list_directory("papers").ok()?;
-    if listing.truncated {
-        return None;
-    }
-    let mut papers: Vec<String> = listing
-        .entries
-        .into_iter()
-        .filter(|entry| {
-            !entry.is_dir
-                && entry.name.to_ascii_lowercase().ends_with(".pdf")
-                && session.root().join(&entry.path).is_file()
-        })
-        .map(|entry| entry.path)
-        .collect();
-    papers.sort();
-    let regions = &session.registry().file.regions;
-    papers
-        .iter()
-        .find(|path| {
-            regions
-                .iter()
-                .any(|region| !region.muted && &region.theory.path == *path)
-        })
-        .or_else(|| papers.first())
-        .cloned()
+    heron_app::startup::paper_pdf(session)
 }
 
 fn theory_markdown(session: &ProjectSession) -> Option<String> {
-    let listing = session.list_directory("theory").ok()?;
-    listing
-        .entries
-        .into_iter()
-        .find(|entry| !entry.is_dir && entry.name.to_ascii_lowercase().ends_with(".md"))
-        .map(|entry| entry.path)
-}
-
-fn truncate_text(text: &str, limit: usize) -> String {
-    let trimmed = text.trim();
-    let mut chars = trimmed.chars();
-    let collected: String = chars.by_ref().take(limit).collect();
-    if chars.next().is_some() {
-        format!("{collected}…")
-    } else {
-        collected
-    }
-}
-
-fn normalize_path(path: &str) -> String {
-    path.replace('\\', "/").to_ascii_lowercase()
+    heron_app::startup::theory_markdown(session)
 }
 
 fn cursor_position_for(editor: &EditorDocument, anchor: Option<Position>) -> Position {

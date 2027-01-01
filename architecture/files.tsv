@@ -69,6 +69,8 @@ crates/heron-app/src/session/tests/source_drafts.rs	application	app-core	zone
 crates/heron-app/src/session/tests/stickies.rs	application	app-core	zone
 crates/heron-app/src/settings.rs	infrastructure	app-settings	zone
 crates/heron-app/src/snapshots.rs	application	app-core	zone
+crates/heron-app/src/startup.rs	application	app-core	zone
+crates/heron-app/src/text.rs	application	app-core	zone
 crates/heron-app/src/writing.rs	infrastructure	app-writing	zone
 crates/heron-app/tests/code_memory.rs	application	app-core	zone
 crates/heron-app/tests/flash_outline.rs	application	app-core	zone

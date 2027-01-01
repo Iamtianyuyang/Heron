@@ -1,6 +1,7 @@
 use super::*;
 use crate::app::tests::Fixture;
 use gpui::{Point, VisualTestContext};
+use heron_store::Database;
 
 pub(in crate::app::reading_pair) const PAPER: &str = "papers/fixture.pdf";
 

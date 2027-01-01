@@ -29,7 +29,7 @@ pub(super) fn recent_document(
         let size = file.metadata().ok()?.len();
         if pdf {
             if size > heron_pdf::DEFAULT_MAX_FILE_BYTES
-                || resolve_pdf_path(Some(session), path).ok()? != resolved
+                || resolve_project_path(Some(session), path).ok()? != resolved
             {
                 return None;
             }

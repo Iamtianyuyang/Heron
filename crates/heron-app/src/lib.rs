@@ -12,6 +12,8 @@ pub mod search_symbols;
 pub mod session;
 pub mod settings;
 pub mod snapshots;
+pub mod startup;
+pub mod text;
 pub mod writing;
 
 pub use algorithms::{
