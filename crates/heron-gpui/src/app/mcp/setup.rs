@@ -69,7 +69,7 @@ impl HeronApp {
             .pt_0()
             .child(ask::section_title("客户端配置").debug_selector(|| "mcp-summary".to_string()))
             .child(ask::caption(
-                "首次使用或切换项目时，请先配置并重连 AI 客户端。",
+                "1. 把下面的配置贴进你自己的 AI 客户端（Codex、Claude 等支持 MCP 的客户端）。2. 在该客户端里调用 heron_pair_desktop，把返回的 JSON 粘到「会话配对」。",
             ))
             .child(
                 div()
