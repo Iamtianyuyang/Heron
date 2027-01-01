@@ -1,7 +1,7 @@
 use super::*;
 
 #[derive(PartialEq, Eq)]
-pub(in crate::app) struct CloseDraft {
+pub(crate) struct CloseDraft {
     generation: u64,
     active_path: String,
     active_revision: u64,

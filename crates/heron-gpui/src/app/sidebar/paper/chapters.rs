@@ -7,7 +7,7 @@ pub(super) struct Chapter {
 }
 
 #[derive(Default)]
-pub(in crate::app) struct Chapters {
+pub(crate) struct Chapters {
     pub(super) rows: Vec<Chapter>,
     pub(super) warning: Option<&'static str>,
     locations: Vec<(usize, usize)>,

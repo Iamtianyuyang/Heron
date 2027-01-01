@@ -183,7 +183,6 @@ pub(crate) fn format_age(time: u64) -> String {
     }
 }
 
-
 pub(crate) fn mcp_section(selector: &'static str) -> gpui::Div {
     div()
         .debug_selector(move || selector.to_string())

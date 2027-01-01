@@ -6,7 +6,7 @@ use std::rc::Rc;
 pub(in crate::app) type ContextAction =
     Rc<dyn Fn(&mut HeronApp, &mut Window, &mut Context<HeronApp>)>;
 
-pub(in crate::app) struct ContextMenuItem {
+pub(crate) struct ContextMenuItem {
     pub label: String,
     pub reason: Option<String>,
     pub action: Option<ContextAction>,
