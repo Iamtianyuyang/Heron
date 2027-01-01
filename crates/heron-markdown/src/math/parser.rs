@@ -1,0 +1,781 @@
+use super::*;
+
+pub(super) struct MathParser<'a> {
+    pub(super) numbers: &'a mut Numbers,
+    pub(super) row: RowNumber,
+    pub(super) offsets: Vec<usize>,
+    pub(super) declared: bool,
+    pub(super) display: bool,
+    pub(super) characters: Vec<char>,
+    pub(super) index: usize,
+    pub(super) diagnostics: Vec<MathDiagnostic>,
+    pub(super) depth: usize,
+    pub(super) tokens: usize,
+    pub(super) stopped_for_complexity: bool,
+}
+
+impl<'a> MathParser<'a> {
+    pub(super) fn new(source: macros::Expansion, display: bool, numbers: &'a mut Numbers) -> Self {
+        Self {
+            display,
+            numbers,
+            row: RowNumber::default(),
+            characters: source.chars,
+            offsets: source.offsets,
+            declared: source.declared,
+            index: 0,
+            diagnostics: Vec::new(),
+            depth: 0,
+            tokens: 0,
+            stopped_for_complexity: false,
+        }
+    }
+
+    pub(super) fn diagnostic(
+        &mut self,
+        kind: MathDiagnosticKind,
+        message: impl Into<String>,
+        command: Option<String>,
+    ) {
+        self.diagnostic_at(self.index, kind, message, command);
+    }
+
+    pub(super) fn diagnostic_at(
+        &mut self,
+        offset: usize,
+        kind: MathDiagnosticKind,
+        message: impl Into<String>,
+        command: Option<String>,
+    ) {
+        self.diagnostics.push(MathDiagnostic {
+            offset: self.offsets[offset],
+            kind,
+            message: message.into(),
+            command,
+        });
+    }
+
+    pub(super) fn parse_root(&mut self) -> MathLayout {
+        self.skip_whitespace();
+        let closing = [("$$", "$$"), ("$", "$"), (r"\[", r"\]"), (r"\(", r"\)")]
+            .into_iter()
+            .find_map(|(open, close)| self.take(open).then_some(close));
+        // Finish each explicit display row before accepting metadata for the
+        // next one. Nested environments still own their own separators.
+        let mut rows = Vec::new();
+        let mut numbers = Vec::new();
+        let nodes = loop {
+            let result = self.parse_sequence(StopMode::Root(closing));
+            let number = self.finish_number(false);
+            if !result.row_break && rows.is_empty() && number.is_none() {
+                break result.nodes;
+            }
+            if result.row_break || !result.nodes.is_empty() {
+                if rows.len() >= 4096 {
+                    self.diagnostic(MathDiagnosticKind::TooComplex, "公式超出行数上限", None);
+                    self.stopped_for_complexity = true;
+                    break Vec::new();
+                }
+                rows.push(vec![self.row_node(result.nodes)]);
+                numbers.push(number);
+            }
+            if !result.row_break {
+                if numbers.iter().all(Option::is_none) {
+                    numbers.clear();
+                }
+                break vec![MathNode::Matrix {
+                    left: ' ',
+                    right: ' ',
+                    columns: vec![MathAlignment::Center],
+                    rows,
+                    numbers,
+                }];
+            }
+        };
+        self.skip_whitespace();
+        if self.index < self.characters.len() && !self.stopped_for_complexity {
+            self.diagnostic(
+                MathDiagnosticKind::UnbalancedDelimited,
+                "公式结束符后还有内容",
+                None,
+            );
+        }
+        if nodes.is_empty() && !self.declared && self.diagnostics.is_empty() {
+            self.diagnostic(MathDiagnosticKind::Empty, "公式内容为空", None);
+        }
+        MathLayout { nodes }
+    }
+
+    pub(super) fn take(&mut self, ascii: &str) -> bool {
+        if self.characters[self.index..]
+            .iter()
+            .copied()
+            .take(ascii.len())
+            .eq(ascii.chars())
+        {
+            self.index += ascii.len();
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn parse_sequence(&mut self, stop: StopMode) -> SequenceResult {
+        let mut nodes = Vec::new();
+        while !self.stopped_for_complexity {
+            self.skip_whitespace();
+            let Some(&current) = self.characters.get(self.index) else {
+                match stop {
+                    StopMode::Brace => {
+                        self.diagnostic(MathDiagnosticKind::UnbalancedGroup, "花括号没有闭合", None)
+                    }
+                    StopMode::Bracket => {
+                        self.diagnostic(MathDiagnosticKind::MissingArgument, "方括号没有闭合", None)
+                    }
+                    StopMode::Right => self.diagnostic(
+                        MathDiagnosticKind::UnbalancedDelimited,
+                        "\\left 缺少匹配的 \\right",
+                        Some("left".to_string()),
+                    ),
+                    StopMode::Root(Some(close)) => self.diagnostic(
+                        MathDiagnosticKind::UnbalancedDelimited,
+                        format!("缺少公式结束符 {close}"),
+                        None,
+                    ),
+                    StopMode::Root(None) | StopMode::Cell => {}
+                }
+                break;
+            };
+            if matches!(stop, StopMode::Root(_)) && self.take(r"\\") {
+                self.row_spacing();
+                return SequenceResult {
+                    nodes,
+                    row_break: true,
+                    right_delimiter: None,
+                };
+            }
+            if let StopMode::Root(Some(close)) = stop {
+                if self.take(close) {
+                    break;
+                }
+            }
+            if current == '$' {
+                self.diagnostic(
+                    MathDiagnosticKind::UnbalancedDelimited,
+                    "多余的 $，如需美元符号请写 \\$",
+                    None,
+                );
+                self.index += 1;
+                continue;
+            }
+            if stop == StopMode::Cell
+                && (current == '&'
+                    || (current == '\\'
+                        && (self.characters.get(self.index + 1) == Some(&'\\')
+                            || self.peek_command() == Some("end"))))
+            {
+                break;
+            }
+            if current == '}' {
+                if stop == StopMode::Brace {
+                    self.index += 1;
+                    break;
+                }
+                self.diagnostic(
+                    MathDiagnosticKind::UnbalancedGroup,
+                    "出现了多余的右花括号",
+                    None,
+                );
+                self.index += 1;
+                continue;
+            }
+            if current == ']' && stop == StopMode::Bracket {
+                self.index += 1;
+                break;
+            }
+            if current == '\\' && self.peek_command() == Some("right") {
+                if stop == StopMode::Right {
+                    self.consume_command();
+                    let right = self.parse_delimiter();
+                    return SequenceResult {
+                        row_break: false,
+                        nodes,
+                        right_delimiter: Some(right),
+                    };
+                }
+                self.diagnostic(
+                    MathDiagnosticKind::UnbalancedDelimited,
+                    "出现了多余的 \\right",
+                    Some("right".to_string()),
+                );
+                self.consume_command();
+                let _ = self.parse_delimiter();
+                continue;
+            }
+            if current == '^' || current == '_' {
+                self.index += 1;
+                let marker_offset = self.index - 1;
+                let argument = self.parse_argument();
+                self.attach_script(&mut nodes, current, marker_offset, argument);
+                continue;
+            }
+            if let Some(node) = self.parse_single_atom() {
+                nodes.push(node);
+            }
+        }
+        SequenceResult {
+            row_break: false,
+            nodes,
+            right_delimiter: None,
+        }
+    }
+
+    pub(super) fn parse_single_atom(&mut self) -> Option<MathNode> {
+        self.skip_whitespace();
+        let current = *self.characters.get(self.index)?;
+        if current == '{' {
+            self.index += 1;
+            let result = self.nested(|p| p.parse_sequence(StopMode::Brace));
+            return Some(self.row_node(result.nodes));
+        }
+        if current == '\\' {
+            return Some(self.parse_command());
+        }
+        if current.is_ascii_digit() {
+            let start = self.index;
+            self.index += 1;
+            while self
+                .characters
+                .get(self.index)
+                .is_some_and(|character| character.is_ascii_digit() || *character == '.')
+            {
+                self.index += 1;
+            }
+            let text: String = self.characters[start..self.index].iter().collect();
+            return Some(self.text_node(text));
+        }
+        if current.is_ascii_alphabetic() {
+            self.index += 1;
+            return Some(self.text_node(current.to_string()));
+        }
+        self.index += 1;
+        let mapped = match current {
+            '-' => "−".to_string(),
+            '\'' => "′".to_string(),
+            _ => current.to_string(),
+        };
+        Some(self.text_node(mapped))
+    }
+
+    pub(super) fn parse_command(&mut self) -> MathNode {
+        let start_command = self.index;
+        self.index += 1;
+        let Some(first) = self.characters.get(self.index).copied() else {
+            return self.error_node("\\".to_string(), "孤立的反斜杠", None);
+        };
+        if !first.is_ascii_alphabetic() {
+            self.index += 1;
+            let source = format!("\\{first}");
+            if first == '\\' {
+                return MathNode::LineBreak;
+            }
+            if let Some((space, delimiter)) = control_symbol(first) {
+                if let Some(space) = space {
+                    return MathNode::Space {
+                        em_hundredths: space,
+                    };
+                }
+                if let Some(delimiter) = delimiter {
+                    return self.text_node(delimiter);
+                }
+            }
+            return self.error_node(source.clone(), format!("不支持的公式符号：{source}"), None);
+        }
+        let start = self.index;
+        while self
+            .characters
+            .get(self.index)
+            .is_some_and(char::is_ascii_alphabetic)
+        {
+            self.index += 1;
+        }
+        let name: String = self.characters[start..self.index].iter().collect();
+        self.bump_token();
+        match name.as_str() {
+            "frac" | "dfrac" | "tfrac" | "cfrac" => {
+                let numerator = self.parse_argument();
+                let denominator = self.parse_argument();
+                self.bump_token();
+                MathNode::Fraction {
+                    numerator,
+                    denominator,
+                }
+            }
+            "binom" | "dbinom" | "tbinom" => {
+                let top = self.parse_argument();
+                let bottom = self.parse_argument();
+                self.bump_token();
+                MathNode::Matrix {
+                    numbers: vec![],
+                    columns: vec![MathAlignment::Center],
+                    left: '(',
+                    right: ')',
+                    rows: vec![vec![self.row_node(top)], vec![self.row_node(bottom)]],
+                }
+            }
+            "sqrt" => {
+                self.skip_whitespace();
+                let index = if self.take("[") {
+                    Some(self.nested(|p| p.parse_sequence(StopMode::Bracket).nodes))
+                } else {
+                    None
+                };
+                let body = self.parse_argument();
+                self.bump_token();
+                MathNode::Sqrt { index, body }
+            }
+            "root" => {
+                let index = self.parse_argument();
+                let body = self.parse_argument();
+                self.bump_token();
+                MathNode::Sqrt {
+                    index: Some(index),
+                    body,
+                }
+            }
+            "overset" | "stackrel" => {
+                let over = self.parse_argument();
+                let body = self.parse_argument();
+                MathNode::Script {
+                    stacked: true,
+                    base: body,
+                    superscript: Some(over),
+                    subscript: None,
+                }
+            }
+            "underset" => {
+                let under = self.parse_argument();
+                let body = self.parse_argument();
+                MathNode::Script {
+                    stacked: true,
+                    base: body,
+                    superscript: None,
+                    subscript: Some(under),
+                }
+            }
+            "left" => {
+                let left = self.parse_delimiter();
+                let result = self.nested(|p| p.parse_sequence(StopMode::Right));
+                let right = result.right_delimiter.unwrap_or_default();
+                MathNode::Delimited {
+                    left,
+                    right,
+                    body: result.nodes,
+                }
+            }
+            "boxed" => MathNode::Boxed(self.parse_argument()),
+            "mathcal" | "mathscr" => self.styled_argument(MathStyle::Script),
+            "mathbb" => self.styled_argument(MathStyle::DoubleStruck),
+            "mathfrak" => self.styled_argument(MathStyle::Fraktur),
+            "mathbf" | "boldsymbol" | "bm" => self.styled_argument(MathStyle::Bold),
+            "mathit" => self.styled_argument(MathStyle::Italic),
+            "mathrm" => self.styled_argument(MathStyle::Upright),
+            "operatorname" => {
+                self.skip_whitespace();
+                let starred = self.take("*");
+                let label = self.parse_raw_text_argument().replace(r"\,", " ");
+                if label.is_empty() {
+                    self.diagnostic(MathDiagnosticKind::MissingArgument, "缺少算子名称", None);
+                }
+                self.operator(label, starred && self.display)
+            }
+            "argmin" | "argmax" => self.operator(format!("arg {}", &name[3..]), self.display),
+            "sum" | "prod" | "bigcup" | "bigcap" | "bigoplus" | "bigotimes" => {
+                self.operator(named_symbol(&name).unwrap().into(), self.display)
+            }
+            "int" | "iint" | "iiint" | "oint" => {
+                self.operator(named_symbol(&name).unwrap().into(), false)
+            }
+            "lim" | "liminf" | "limsup" | "min" | "max" | "sup" | "inf" | "det" | "Pr" | "gcd" => {
+                self.operator(name, self.display)
+            }
+            "mathsf" => self.styled_argument(MathStyle::SansSerif),
+            "mathtt" => self.styled_argument(MathStyle::Monospace),
+            "text" | "textrm" | "textbf" | "textit" | "texttt" | "mbox" | "hbox" => {
+                let text = self.parse_raw_text_argument();
+                self.text_node(text)
+            }
+            "bar" | "overline" => self.accent_argument(MathAccent::Bar),
+            "hat" | "widehat" => self.accent_argument(MathAccent::Hat),
+            "tilde" | "widetilde" => self.accent_argument(MathAccent::Tilde),
+            "vec" => self.accent_argument(MathAccent::Vec),
+            "dot" => self.accent_argument(MathAccent::Dot),
+            "ddot" => self.accent_argument(MathAccent::Ddot),
+            "acute" => self.accent_argument(MathAccent::Acute),
+            "grave" => self.accent_argument(MathAccent::Grave),
+            "breve" => self.accent_argument(MathAccent::Breve),
+            "check" => self.accent_argument(MathAccent::Check),
+            "underline" => self.accent_argument(MathAccent::Underline),
+            "quad" => MathNode::Space { em_hundredths: 100 },
+            "qquad" => MathNode::Space { em_hundredths: 200 },
+            "enspace" => MathNode::Space { em_hundredths: 50 },
+            "thinspace" => MathNode::Space { em_hundredths: 17 },
+            "label" | "tag" | "notag" | "nonumber" | "eqref" | "ref" => {
+                self.number_command(&name, start_command)
+            }
+            "begin" => self.environment(start_command),
+            "end" => {
+                let name = self.parse_raw_text_argument();
+                self.diagnostic_at(
+                    start_command,
+                    MathDiagnosticKind::UnbalancedGroup,
+                    format!(r"多余的 \end{{{name}}}"),
+                    None,
+                );
+                MathNode::Row(vec![])
+            }
+            "displaystyle" | "textstyle" | "scriptstyle" | "scriptscriptstyle" => {
+                MathNode::Space { em_hundredths: 0 }
+            }
+            _ => {
+                if let Some(symbol) = named_symbol(&name) {
+                    self.text_node(symbol.to_string())
+                } else if let Some(space) = named_space(&name) {
+                    MathNode::Space {
+                        em_hundredths: space,
+                    }
+                } else if is_text_function(&name) {
+                    MathNode::Styled {
+                        style: MathStyle::Upright,
+                        body: vec![self.text_node(name)],
+                    }
+                } else {
+                    self.error_node(
+                        format!("\\{name}"),
+                        format!("不支持的公式命令：\\{name}"),
+                        Some(name),
+                    )
+                }
+            }
+        }
+    }
+
+    pub(super) fn operator(&mut self, label: String, mut limits: bool) -> MathNode {
+        self.skip_whitespace();
+        for (cmd, value) in [(r"\limits", true), (r"\nolimits", false)] {
+            if !self
+                .characters
+                .get(self.index + cmd.len())
+                .is_some_and(char::is_ascii_alphabetic)
+                && self.take(cmd)
+            {
+                limits = value;
+                break;
+            }
+        }
+        MathNode::Operator { label, limits }
+    }
+
+    pub(super) fn styled_argument(&mut self, style: MathStyle) -> MathNode {
+        let body = self.parse_argument();
+        self.bump_token();
+        MathNode::Styled { style, body }
+    }
+
+    pub(super) fn accent_argument(&mut self, accent: MathAccent) -> MathNode {
+        let body = self.parse_argument();
+        self.bump_token();
+        MathNode::Accent { accent, body }
+    }
+
+    pub(super) fn parse_argument(&mut self) -> Vec<MathNode> {
+        if self.stopped_for_complexity {
+            return Vec::new();
+        }
+        self.skip_whitespace();
+        let Some(&current) = self.characters.get(self.index) else {
+            self.diagnostic(
+                MathDiagnosticKind::MissingArgument,
+                "公式命令缺少参数",
+                None,
+            );
+            return Vec::new();
+        };
+        if current == '{' {
+            self.index += 1;
+            let result = self.nested(|p| p.parse_sequence(StopMode::Brace));
+            return result.nodes;
+        }
+        if matches!(current, '}' | ']' | '&' | '$' | '^' | '_')
+            || self.peek_command().is_some()
+            || self.characters[self.index..].starts_with(&['\\', '\\'])
+        {
+            self.diagnostic(
+                MathDiagnosticKind::MissingArgument,
+                "公式命令缺少参数",
+                None,
+            );
+            return Vec::new();
+        }
+        if current.is_ascii_digit() {
+            self.index += 1;
+            return vec![self.text_node(current.to_string())];
+        }
+        self.nested(|p| p.parse_single_atom().into_iter().collect())
+    }
+
+    pub(super) fn nested<T: Default>(&mut self, parse: impl FnOnce(&mut Self) -> T) -> T {
+        if self.depth >= MAX_MATH_DEPTH || self.stopped_for_complexity {
+            if !self.stopped_for_complexity {
+                self.diagnostic(MathDiagnosticKind::TooDeep, "公式嵌套超过安全上限", None);
+                self.stopped_for_complexity = true;
+            }
+            return T::default();
+        }
+        self.depth += 1;
+        let result = parse(self);
+        self.depth -= 1;
+        result
+    }
+
+    pub(super) fn parse_raw_text_argument(&mut self) -> String {
+        self.skip_whitespace();
+        if self.characters.get(self.index) == Some(&'{') {
+            self.index += 1;
+            let mut depth = 1usize;
+            let mut text = String::new();
+            while let Some(character) = self.characters.get(self.index).copied() {
+                self.index += 1;
+                match character {
+                    '\\' if matches!(
+                        self.characters.get(self.index),
+                        Some('{' | '}' | '%' | '$' | '#' | '&' | '_' | ' ')
+                    ) =>
+                    {
+                        text.push(self.characters[self.index]);
+                        self.index += 1;
+                    }
+                    '%' => self.skip_comment(),
+                    '{' => {
+                        depth += 1;
+                        text.push(character);
+                    }
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return text;
+                        }
+                        text.push(character);
+                    }
+                    _ => text.push(character),
+                }
+            }
+            self.diagnostic(
+                MathDiagnosticKind::UnbalancedGroup,
+                "文本参数的花括号没有闭合",
+                None,
+            );
+            return text;
+        }
+        let mut text = String::new();
+        while let Some(character) = self.characters.get(self.index).copied() {
+            if character.is_whitespace() || matches!(character, '\\' | '^' | '_' | '{' | '}') {
+                break;
+            }
+            text.push(character);
+            self.index += 1;
+        }
+        text
+    }
+
+    pub(super) fn parse_delimiter(&mut self) -> String {
+        self.skip_whitespace();
+        let Some(current) = self.characters.get(self.index).copied() else {
+            self.diagnostic(
+                MathDiagnosticKind::MissingArgument,
+                "缺少定界符，如需隐藏请使用 .",
+                None,
+            );
+            return String::new();
+        };
+        if current == '.' {
+            self.index += 1;
+            return String::new();
+        }
+        if current == '\\' {
+            self.index += 1;
+            let Some(next) = self.characters.get(self.index).copied() else {
+                self.diagnostic(MathDiagnosticKind::MissingArgument, "定界符不完整", None);
+                return "\\".to_string();
+            };
+            if !next.is_ascii_alphabetic() {
+                self.index += 1;
+                return delimiter_symbol(next).unwrap_or_else(|| next.to_string());
+            }
+            let start = self.index;
+            while self
+                .characters
+                .get(self.index)
+                .is_some_and(char::is_ascii_alphabetic)
+            {
+                self.index += 1;
+            }
+            let name: String = self.characters[start..self.index].iter().collect();
+            if let Some(delimiter) = named_symbol(&name) {
+                return delimiter.to_string();
+            }
+            let source = format!(r"\{name}");
+            self.diagnostic_at(
+                start - 1,
+                MathDiagnosticKind::UnknownCommand,
+                format!("不支持的定界符 {source}"),
+                Some(name),
+            );
+            return source;
+        }
+        self.index += 1;
+        current.to_string()
+    }
+
+    pub(super) fn attach_script(
+        &mut self,
+        nodes: &mut Vec<MathNode>,
+        marker: char,
+        marker_offset: usize,
+        argument: Vec<MathNode>,
+    ) {
+        self.bump_token();
+        let (new_superscript, new_subscript) = if marker == '^' {
+            (Some(argument), None)
+        } else {
+            (None, Some(argument))
+        };
+        if let Some(MathNode::Script {
+            superscript,
+            subscript,
+            ..
+        }) = nodes.last_mut()
+        {
+            let slot = if marker == '^' {
+                superscript
+            } else {
+                subscript
+            };
+            if slot.is_some() {
+                self.diagnostic_at(
+                    marker_offset,
+                    MathDiagnosticKind::UnbalancedGroup,
+                    format!("重复的 {marker}，请用花括号分组"),
+                    None,
+                );
+            } else {
+                *slot = new_superscript.or(new_subscript);
+            }
+            return;
+        }
+        let stacked = matches!(nodes.last(), Some(MathNode::Operator { limits: true, .. }));
+        let base = if nodes
+            .last()
+            .is_some_and(|n| !matches!(n, MathNode::Space { .. } | MathNode::LineBreak))
+        {
+            vec![nodes.pop().unwrap()]
+        } else {
+            Vec::new()
+        };
+        nodes.push(MathNode::Script {
+            stacked,
+            base,
+            superscript: new_superscript,
+            subscript: new_subscript,
+        });
+    }
+
+    pub(super) fn peek_command(&self) -> Option<&str> {
+        if self.characters.get(self.index) != Some(&'\\') {
+            return None;
+        }
+        let mut end = self.index + 1;
+        while matches!(self.characters.get(end), Some(character) if character.is_ascii_alphabetic())
+        {
+            end += 1;
+        }
+        if end == self.index + 1 {
+            return None;
+        }
+        let name: String = self.characters[self.index + 1..end].iter().collect();
+        match name.as_str() {
+            "right" => Some("right"),
+            "end" => Some("end"),
+            _ => None,
+        }
+    }
+
+    pub(super) fn consume_command(&mut self) {
+        self.index += "\\right".len();
+    }
+
+    pub(super) fn text_node(&mut self, text: impl Into<String>) -> MathNode {
+        let text = text.into();
+        self.bump_token();
+        MathNode::Text(text)
+    }
+
+    pub(super) fn row_node(&mut self, nodes: Vec<MathNode>) -> MathNode {
+        if nodes.len() == 1 {
+            return nodes.into_iter().next().unwrap();
+        }
+        MathNode::Row(nodes)
+    }
+
+    pub(super) fn error_node(
+        &mut self,
+        source: String,
+        message: impl Into<String>,
+        command: Option<String>,
+    ) -> MathNode {
+        self.bump_token();
+        let message = message.into();
+        self.diagnostic_at(
+            self.index.saturating_sub(source.chars().count()),
+            MathDiagnosticKind::UnknownCommand,
+            message.clone(),
+            command,
+        );
+        MathNode::Error { source, message }
+    }
+
+    pub(super) fn bump_token(&mut self) {
+        if self.stopped_for_complexity {
+            return;
+        }
+        self.tokens += 1;
+        if self.tokens > MAX_MATH_TOKENS {
+            self.stopped_for_complexity = true;
+            self.diagnostic(
+                MathDiagnosticKind::TooComplex,
+                "公式节点数量超过安全上限",
+                None,
+            );
+        }
+    }
+
+    pub(super) fn skip_whitespace(&mut self) {
+        while let Some(&ch) = self.characters.get(self.index) {
+            if ch == '%' {
+                self.skip_comment();
+            } else if ch.is_whitespace() {
+                self.index += 1;
+            } else {
+                break;
+            }
+        }
+    }
+
+    pub(super) fn skip_comment(&mut self) {
+        while let Some(&ch) = self.characters.get(self.index) {
+            self.index += 1;
+            if ch == '\n' {
+                break;
+            }
+        }
+    }
+}
