@@ -37,9 +37,10 @@ mod hash;
 mod limits;
 mod revision;
 
-pub use git_state::*;
-pub use hash::*;
-pub use revision::*;
+pub use git_state::{discover_repo, project_git_state, ProjectGitState};
+pub(crate) use hash::content_hash_with;
+pub use hash::{content_hash, sha256_hex};
+pub use revision::{project_revision, revision, Revision, RevisionKind};
 
 #[cfg(test)]
 mod tests;

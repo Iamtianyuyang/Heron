@@ -68,6 +68,7 @@ jobs:
         run: |
           cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --selftest
           cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
+          cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --inventory --strict
 
       - run: cargo test --workspace
 

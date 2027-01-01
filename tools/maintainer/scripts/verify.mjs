@@ -103,6 +103,27 @@ const steps = [
     timeoutMs: 40 * 60 * 1000,
   },
   {
+    id: "layers-selftest",
+    name: "三层检查器自检 (layers-check --selftest)",
+    cmd: cargo,
+    args: ["run", "--quiet", "--manifest-path", "tools/layers-check/Cargo.toml", "--", "--selftest"],
+    timeoutMs: 10 * 60 * 1000,
+  },
+  {
+    id: "layers-gate",
+    name: "三层边界与文件体量门禁 (layers-check --strict)",
+    cmd: cargo,
+    args: ["run", "--quiet", "--manifest-path", "tools/layers-check/Cargo.toml", "--", "--strict"],
+    timeoutMs: 10 * 60 * 1000,
+  },
+  {
+    id: "layers-inventory",
+    name: "模块边界清单与门禁 (layers-check --inventory --strict)",
+    cmd: cargo,
+    args: ["run", "--quiet", "--manifest-path", "tools/layers-check/Cargo.toml", "--", "--inventory", "--strict"],
+    timeoutMs: 10 * 60 * 1000,
+  },
+  {
     id: "go-fmt",
     name: "Go format check (gofmt -l)",
     cmd: gofmt,

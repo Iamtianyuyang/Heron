@@ -32,7 +32,7 @@
 ## 怎么跑
 
 ```bash
-# 全量检查：覆盖情况、上行依赖、crate 依赖方向、归位差距
+# 全量检查：覆盖情况、上行依赖、crate 依赖方向、归位差距、文件体量
 cargo run --quiet --manifest-path tools/layers-check/Cargo.toml
 
 # 重新生成 files.tsv（改了 zones/overrides/layers 之后）
@@ -44,13 +44,13 @@ cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --inventory
 # 模块边界门禁：超过 800 行、深层导入、依赖环、孤儿文件任一出现即失败
 cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --inventory --strict
 
-# 全量拦截，含归位差距（CI 使用；基线已清空）
+# 全量拦截，含归位差距与 800 行文件上限（CI 与 verify.mjs 使用；基线已清空）
 cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
 
 # 用当前违规重写基线（现在是空文件，只剩注释）
 cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --baseline-write
 
-# 自检：在临时目录造一棵反向依赖的小树，确认检查器真的会报
+# 自检：造一棵反向依赖的小树 + 一个 801 行的文件，确认两件事都会被报出
 cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --selftest
 
 # 迁移完成后：连归位差距也算失败
@@ -94,10 +94,75 @@ cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
 
 ## 检查报三类问题
 
-- **硬违规**：上行依赖（低层引用高层）、crate 依赖方向反了、位置规则没覆盖某个源码文件。
-  这一类会让 CI 失败。
+- **硬违规**：上行依赖（低层引用高层）、crate 依赖方向反了、位置规则没覆盖某个源码文件、
+  某个源码文件超过 800 行。这一类会让 CI 失败。
 - **归位差距**：职责层与位置层不一致——文件该搬还没搬。迁移期间可见，`--strict` 时算失败。
-- **提示**：zones/overrides 表里没有对应文件的条目（表过期了）。
+- **提示**：zones/overrides 表里没有对应文件的条目（表过期了）；某个文件落在 601–800 行、
+  需要在下一节有评审结论。
+
+## 文件体量：800 行是硬上限，600 行是评审线
+
+`tools/layers-check` 把 AGENTS.md「模块边界」第一条机械化：
+
+- 超过 800 行的 `.rs` 文件记为**硬违规**，`--strict`（CI 与 `verify.mjs` 都用这个）直接失败；
+  自检 `--selftest` 造一个 801 行的文件，确认它真的会被拦下。
+- 601–800 行记为**提示**，条件是这个文件在下面的表里有结论。新增文件落进这个区间会出现在提示里，
+  逼着补一句「为什么它不该拆」。
+- 报表模式（`--inventory`）仍按 600/800/1000 三档列出全仓行数，落在 `architecture/modules.tsv`。
+
+### 600–800 行文件的评审结论（43 个）
+
+判据是「拆开之后，读者要跳几次才能看懂一条流程」。测试文件、一次绘制流程、一次往返协议
+算「跳一次就丢上下文」，保持整体；同一文件里装着两类互不相干的操作才算可拆。
+
+| 行数 | 文件 | 结论 |
+|---:|---|---|
+| 799 | `crates/heron-gpui/src/app/reading_pair/navigator/associations/tests/flash.rs` | 保持：同一组电子标注场景共享一套 fixture，拆开只是复制 setup |
+| 794 | `crates/heron-gpui/src/app/mcp/review.rs` | 保持：一次审查往返（请求→流式→落盘）的状态机不该被切成两半 |
+| 793 | `crates/heron-app/src/code_memory/client.rs` | 保持：MCP 客户端会话的完整协议封装，边界就是 stdio 那一层 |
+| 793 | `crates/heron-gpui/src/app/canvas_input/drag.rs` | 保持：一次拖拽从按下到落盘的完整输入流程 |
+| 788 | `crates/heron-app/src/algorithms/python.rs` | 保持：内置 Python 脚本源码与解释其结构的解析器必须同改 |
+| 785 | `crates/heron-pdf/src/text.rs` | 保持：PDF 文本抽取的单一算法，拆开要传一长串中间结构 |
+| 783 | `crates/heron-app/src/algorithms/tests.rs` | 保持：脚本矩阵的参数化用例集 |
+| 781 | `crates/heron-markdown/src/math/parser.rs` | 保持：公式文法的一个递归下降解析器 |
+| 774 | `crates/heron-gpui/src/app/editor_edit.rs` | **可拆**：输入转发与选区操作是两件事，下一批拆 `editor_edit/{input,selection}.rs` |
+| 770 | `crates/heron-gpui/src/app/reading_pair/anchors/blocks/actions/mod.rs` | **可拆**：类型与状态 vs 命令执行，下一批拆 `actions/{mod,commands}.rs` |
+| 748 | `crates/heron-gpui/src/app/shell.rs` | 保持：外壳的布局顺序本身就是语义 |
+| 747 | `crates/heron-gpui/src/app/code_outline/render.rs` | 保持：一次绘制流程，拆开会把 z 序打散 |
+| 741 | `crates/heron-mcp/src/crypto.rs` | 保持：加解密与握手的一组原语，共享同一份常量表 |
+| 739 | `crates/heron-gpui/src/app/canvas_input/notes.rs` | 保持：便笺编辑的完整输入流程 |
+| 735 | `crates/heron-gpui/src/app/reading_pair/anchors/gestures.rs` | 保持：手势判定状态机 |
+| 735 | `crates/heron-gpui/src/app/reading_pair/annotate/mod.rs` | 保持：标注工具入口与模式切换 |
+| 733 | `crates/heron-app/src/algorithms/index.rs` | 保持：脚本索引与血缘记录同读同写 |
+| 718 | `crates/heron-gpui/src/app/settings_page.rs` | **可拆**：视图与字段状态，下一批拆 `settings_page/{view,state}.rs` |
+| 716 | `crates/heron-gpui/src/app/mcp/input.rs` | 保持：MCP 面板的输入转发 |
+| 705 | `crates/heron-app/src/settings.rs` | 保持：设置文件读写与版本迁移 |
+| 704 | `crates/heron-markdown/tests/model.rs` | 保持：模型层端到端用例集 |
+| 690 | `crates/heron-app/src/session.rs` | 保持：`ProjectSession` 的一条会话生命周期 |
+| 686 | `crates/heron-app/tests/writing.rs` | 保持：写作资产用例集 |
+| 682 | `crates/heron-gpui/src/app/writing/render.rs` | 保持：一次绘制流程 |
+| 681 | `crates/heron-gpui/src/app/snapshots/render.rs` | 保持：一次绘制流程 |
+| 677 | `crates/heron-store/src/workspace.rs` | 保持：工作区门面，子模块已按行/链接/迁移分好 |
+| 672 | `crates/heron-app/src/code_memory/tests/session.rs` | 保持：会话级用例集 |
+| 670 | `crates/heron-editor/src/document.rs` | 保持：打开与保存必须共享同一份哈希判定 |
+| 668 | `crates/heron-gpui/src/app/reading_pair/anchors/blocks/ports.rs` | 保持：端口几何 |
+| 667 | `crates/heron-gpui/src/app/reading_pair/anchors/blocks/ports_edit.rs` | 保持：端口编辑，已与几何分开 |
+| 664 | `crates/heron-gpui/src/app/algorithms/state.rs` | 保持：面板状态机 |
+| 662 | `crates/heron-store/src/workspace/rows.rs` | 保持：行读写映射 |
+| 640 | `crates/heron-markdown/src/model/builder.rs` | 保持：模型构建顺序即语义 |
+| 634 | `crates/heron-mcp/tests/stdio/desktop.rs` | 保持：桌面配对用例集 |
+| 630 | `crates/heron-store/src/tests.rs` | 保持：仓储层用例集 |
+| 627 | `crates/heron-gpui/src/app/canvas_ui/paint.rs` | 保持：一次绘制流程 |
+| 624 | `crates/heron-gpui/src/app/snapshots/input.rs` | 保持：面板输入转发 |
+| 620 | `crates/heron-gpui/src/app/canvas/base_scene.rs` | 保持：底图拼装 |
+| 618 | `crates/heron-store/src/workcopy/snapshot.rs` | 保持：工作副本快照写入 |
+| 615 | `crates/heron-mcp/tests/stdio/database.rs` | 保持：数据库工具用例集 |
+| 608 | `crates/heron-gpui/src/app/tex/manuscript.rs` | 保持：TeX 稿面合成 |
+| 604 | `crates/heron-gpui/src/app/reading_pair/anchors/blocks/planner.rs` | 保持：布局规划 |
+| 604 | `crates/heron-store/src/workspace/tests/margin.rs` | 保持：页边注用例集 |
+
+三个「可拆」的文件是下一批的候选：它们各自装着两类互不相干的操作，拆完之后仍然是一条流程。
+其余 40 个按上面的判据保持整体，等它们真的越过 800 行再拆。
 
 ## 收尾账：12 条 → 0 条
 

@@ -413,6 +413,43 @@ fn check_crate_dependencies(root: &Path, rules: &[Rule], report: &mut Report) {
     }
 }
 
+/// 文件体量的两条线：超过上限直接算硬违规，超过评审线记为待评审提示。
+const FILE_SIZE_LIMIT: usize = 800;
+const FILE_SIZE_REVIEW: usize = 600;
+
+/// 文件体量检查。
+///
+/// 依据是 AGENTS.md「模块边界」第一条：单个文件不超过 800 行，超过 600 行要在
+/// `architecture/README.md` 里有拆分评审结论。这里只拦上限，评审线只列提示——
+/// 它们都已经有结论，靠提示兜住新冒出来的。
+fn check_file_sizes(root: &Path, files: &[String], report: &mut Report) {
+    let mut oversized: Vec<(usize, &str)> = Vec::new();
+    let mut review: Vec<(usize, &str)> = Vec::new();
+    for path in files {
+        if !path.ends_with(".rs") {
+            continue;
+        }
+        let lines = read_text(&root.join(path)).lines().count();
+        if lines > FILE_SIZE_LIMIT {
+            oversized.push((lines, path.as_str()));
+        } else if lines > FILE_SIZE_REVIEW {
+            review.push((lines, path.as_str()));
+        }
+    }
+    oversized.sort_by(|left, right| right.0.cmp(&left.0));
+    review.sort_by(|left, right| right.0.cmp(&left.0));
+    for (lines, path) in oversized {
+        report.hard.push(format!(
+            "文件超过 {FILE_SIZE_LIMIT} 行（{lines} 行）: {path}"
+        ));
+    }
+    for (lines, path) in review {
+        report.warnings.push(format!(
+            "文件 {lines} 行超过评审线 {FILE_SIZE_REVIEW} 行，需在 architecture/README.md 有拆分评审结论: {path}"
+        ));
+    }
+}
+
 /// 自检：在临时目录里造一棵小树，验证「反向依赖一定会被报出来」。
 fn selftest() -> ExitCode {
     let dir = std::env::temp_dir().join(format!("layers-check-selftest-{}", std::process::id()));
@@ -445,6 +482,11 @@ fn selftest() -> ExitCode {
         "architecture/zones.tsv",
         "application\tcrates/demo/src/app.rs\tdemo-app\t\ninfrastructure\tcrates/demo/src/infra.rs\tdemo-infra\t\npresentation\tcrates/demo/src/view.rs\tdemo-view\t",
     );
+    let mut oversized = String::new();
+    for index in 0..=FILE_SIZE_LIMIT {
+        oversized.push_str(&format!("// 第 {index} 行\n"));
+    }
+    put("crates/demo/src/oversized.rs", &oversized);
 
     let mut report = Report::new();
     let rules = load_rules(&dir, &mut report);
@@ -452,6 +494,7 @@ fn selftest() -> ExitCode {
     walk_sources(&dir, &mut files);
     let verdicts = load_verdicts(&dir, &rules, &files, &mut report);
     check_upward_imports(&dir, &files, &verdicts, &mut report);
+    check_file_sizes(&dir, &files, &mut report);
     let _ = fs::remove_dir_all(&dir);
 
     let upward: Vec<&String> = report
@@ -459,7 +502,20 @@ fn selftest() -> ExitCode {
         .iter()
         .filter(|m| m.starts_with("上行依赖"))
         .collect();
-    let ok = upward.len() == 1 && upward[0].contains("infra.rs");
+    let too_long: Vec<&String> = report
+        .hard
+        .iter()
+        .filter(|m| m.starts_with("文件超过"))
+        .collect();
+    let size_ok = too_long.len() == 1 && too_long[0].contains("oversized.rs");
+    println!(
+        "自检：{} 处超长文件被报出（应为 1 处，指向 oversized.rs）",
+        too_long.len()
+    );
+    for item in &too_long {
+        println!("  - {item}");
+    }
+    let ok = upward.len() == 1 && upward[0].contains("infra.rs") && size_ok;
     println!(
         "自检：{} 处反向依赖被报出（应为 1 处，指向 infra.rs）",
         upward.len()
@@ -594,6 +650,7 @@ fn main() -> ExitCode {
 
     check_upward_imports(&root, &files, &verdicts, &mut report);
     check_crate_dependencies(&root, &rules, &mut report);
+    check_file_sizes(&root, &files, &mut report);
 
     println!("Heron 三层架构检查");
     println!(

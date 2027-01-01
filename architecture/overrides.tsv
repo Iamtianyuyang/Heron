@@ -18,6 +18,7 @@ presentation	crates/heron-gpui/src/app/inspector_edit.rs	gpui-inspector-edit	属
 presentation	crates/heron-gpui/src/app/mcp.rs	gpui-mcp	MCP 面板视图：McpUiState 等视图值类型与日期/摘要格式化；连接线程在 heron-mcp::desktop_worker
 presentation	crates/heron-gpui/src/app/snapshots.rs	gpui-snapshots	快照面板视图：字段占位、类型标签与大小格式化；并排差异算法在 heron_app::snapshots
 presentation	crates/heron-gpui/src/app/writing.rs	gpui-writing	写作面板视图与文本输入状态；草稿规则（标题校验、清洗、保存）在 heron_app::writing
+application	crates/heron-mcp/src/project/view.rs	mcp-project-payload	MCP 项目回报的 JSON 组装：名字带 view，但不是显示层，避免被 */view.rs 后缀规则误判
 # ---- 文件名约定：这些后缀/名字的文件在 gpui 里一律是表现 ----
 presentation	*/view.rs	gpui-view	视图模块
 presentation	*/view/	gpui-view	视图目录（这个在后缀规则里按目录前缀匹配）

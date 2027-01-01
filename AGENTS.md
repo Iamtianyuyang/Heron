@@ -87,9 +87,12 @@ principles:
   module-specific DTOs or simple helpers) over premature shared libraries that
   tightly couple independent modules.
 
-No automated check enforces the line ranges; the split review is a judgment call
-recorded in the change that touches an over-size file. Layer direction is
-enforced mechanically — see the `layers-check --strict` row under *Changing the
+The 800-line cap is enforced mechanically: `layers-check --strict` fails on any
+`.rs` file above 800 lines (`--selftest` covers the 800/801 boundary). Files in
+the 601–800 range are reported as warnings and must carry a split-review
+verdict in [architecture/README.md](architecture/README.md); the choice to keep
+one whole is a judgment call, but it has to be written down. Layer direction is
+enforced the same way — see the `layers-check --strict` row under *Changing the
 app*.
 
 ## Changing the app
