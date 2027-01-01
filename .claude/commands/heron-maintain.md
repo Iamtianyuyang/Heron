@@ -7,8 +7,8 @@ allowed-tools: Bash, Read, Grep, Glob, Edit, Write, Agent
 Run one Heron maintenance sweep in mode `$ARGUMENTS` (default `all`).
 
 1. Read `tools/maintainer/PLAYBOOK.md`, `tools/maintainer/STATE.json`,
-   `tools/maintainer/BLACKLIST.md`, `tools/maintainer/REVIEW-LOG.md`, `AGENTS.md`, and
-   `LESSONS.md`. Product direction and acceptance live outside this repository,
+   `tools/maintainer/BLACKLIST.md`, `tools/maintainer/REVIEW-LOG.md` and `AGENTS.md`.
+   Product direction and acceptance live outside this repository,
    in the outer workspace `QUALITY.md` and `ORIGIN.md` (`../../../QUALITY.md` and
    `../../../ORIGIN.md` from this file, `../QUALITY.md` and `../ORIGIN.md` from
    the repository root). Do not gate work on a planning record kept here.

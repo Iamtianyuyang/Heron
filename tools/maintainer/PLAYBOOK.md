@@ -56,7 +56,8 @@ record. An automated change that cannot be verified is worse than no change.
 9. **Small, reversible changes.** Prefer one focused PR over a rewrite. Confirm
    destructive scope before deleting files, branches, data, or history.
 10. **Write it down.** Every review incident, missed check, bad merge, or
-    repeated contributor problem becomes a lesson in `LESSONS.md` (rule, why,
+    repeated contributor problem becomes a lesson in the outer workspace
+    `../../../lessons/` (rule, why,
     evidence). Repeated lessons move into `docs/code-standards.md`.
 
 ## Cadence
@@ -114,7 +115,7 @@ change it. Do not silently close.
 3. For accepted work, create a branch `maintainer/<issue>-<slug>` from
    `origin/main`.
 4. Implement the smallest complete change. Add a regression test that fails
-   before the fix. Update docs and `LESSONS.md` when behavior or contracts
+   before the fix. Update docs and the outer `../../../lessons/` when behavior or contracts
    change.
 5. Run `node tools/maintainer/scripts/verify.mjs`. For UI work, run the real GPUI
    desktop scenario and inspect the screenshot.
@@ -303,7 +304,7 @@ that failed CI. The blacklist is for repeated harm, not for low skill.
 - `../../ROADMAP.md` (outer workspace): long-term direction. The historical
   planning record that used to live in this directory has moved out of the
   repository.
-- `LESSONS.md`: project-wide lessons; every maintainer incident that changes
+- The outer workspace `../../../lessons/`: project-wide lessons; every maintainer incident that changes
   practice goes here.
 - `tmp/maintainer/`: raw verification and Discord scan outputs (gitignored).
 

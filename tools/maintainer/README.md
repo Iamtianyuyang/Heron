@@ -120,7 +120,7 @@ The token is never committed; `.env` and `.env.*` are gitignored.
 - Open issues: 10, 8, 5, 4, 2.
 - Open PRs: none.
 - The local checkout was 237 commits behind `origin/main` before setup. The
-  Steward always fetches first; see the new lesson in `LESSONS.md`.
+  Steward always fetches first; see the new lesson in the outer workspace `../../../lessons/`.
 
 ## Safety
 

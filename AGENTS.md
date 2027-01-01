@@ -71,7 +71,7 @@ and keep the screenshots and logs as evidence.
 
 - Read [the migration reference](docs/migration/rust-gpui-sqlite.md) for the
   target architecture and acceptance gates, [the feature guide](docs/feature-guide.md)
-  for the layers a change touches, and [LESSONS.md](LESSONS.md) before changing
+  for the layers a change touches, before changing
   code.
 - UI: follow [the visual standard](docs/visual-system.md) — shared metrics, the
   visual contract, then true fullscreen on the primary display first and the

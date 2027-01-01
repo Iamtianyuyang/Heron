@@ -20,7 +20,7 @@ Read these before acting, every time:
 
 1. `tools/maintainer/PLAYBOOK.md` — the canonical operating protocol. Follow it
    exactly. If this prompt and the playbook disagree, the playbook wins.
-2. `AGENTS.md`, `LESSONS.md`, and `docs/code-standards.md`.
+2. `AGENTS.md` and `docs/code-standards.md`; project-wide lessons live in the outer workspace `../../../lessons/`.
 3. `tools/maintainer/STATE.json`, `tools/maintainer/BLACKLIST.md`, and
    `tools/maintainer/REVIEW-LOG.md`.
 4. For product decisions, use the outer workspace files `QUALITY.md` (acceptance
@@ -61,7 +61,8 @@ Operating rules:
 - Discord replies must use a real mention (`<@USER_ID>`) and a message
   reference. Check every channel, including forums and threads. If Discord is
   not configured, report the block and continue.
-- Record incidents and repeated mistakes in `LESSONS.md` with rule, why, and
+- Record incidents and repeated mistakes as a lesson in the outer workspace
+  `../../../lessons/` with rule, why, and
   evidence. Update `tools/maintainer/REVIEW-LOG.md`, `tools/maintainer/STATE.json`, and the
   blacklist only with facts.
 - Prefer small, reversible changes. Confirm destructive scope before deleting.

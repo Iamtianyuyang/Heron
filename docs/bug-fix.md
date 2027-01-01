@@ -8,7 +8,7 @@ The reporter uses the [bug report template](../.github/ISSUE_TEMPLATE/bug_report
 
 ## 2. Triage and reproduce
 
-- Read [AGENTS.md](../AGENTS.md), the affected [subsystem reference](subsystems/README.md), and [LESSONS.md](../LESSONS.md).
+- Read [AGENTS.md](../AGENTS.md), the affected [subsystem reference](subsystems/README.md), and the outer workspace lessons (`../../lessons/`).
 - Reproduce the reporter's exact case with the same entry point, inputs, and environment. Do not substitute a similar fixture.
 - Trace the affected runtime path from the command or trigger to the stored result or visible artifact. Identify whether the fault is code, data, environment, or documentation.
 - Check whether the relevant test is already failing on the current revision. A red test on the main branch is a bug now, not a baseline.
@@ -65,7 +65,7 @@ For a desktop or network bug, also use the real entry point and inspect the prod
 
 ## 7. Learn from it
 
-- If the fix reveals a repeatable mistake, add a rule, why, and evidence to [LESSONS.md](../LESSONS.md).
+- If the fix reveals a repeatable mistake, add a rule, why, and evidence as a lesson in the outer workspace `../../lessons/`.
 - When the same lesson appears in three separate fixes, move it into [code standards](code-standards.md).
 - Re-check the subsystem reference and its source links after the fix.
 
