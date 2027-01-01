@@ -1,7 +1,7 @@
 use std::fs;
 
 use gpui::TestAppContext;
-use heron_domain::links::LINKS_PATH;
+use heron_domain::LINKS_PATH;
 
 use super::*;
 use crate::app::reading_pair::anchors::tests::{drag_box, page_loaded};

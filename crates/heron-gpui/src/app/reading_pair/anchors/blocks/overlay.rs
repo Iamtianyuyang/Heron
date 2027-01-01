@@ -4,7 +4,7 @@ use density::Stroke;
 use gpui::{CursorStyle, Hitbox, HitboxBehavior};
 use heron_app::session::associations::Hit as AssociationHit;
 use heron_app::StrokeMode;
-use heron_domain::links::LinksFile;
+use heron_domain::LinksFile;
 use paths::Curve;
 use ports::{CustomPortSelection, Endpoint, FrameKey, Port, PortKey};
 

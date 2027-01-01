@@ -5,7 +5,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui::Bounds;
-use heron_domain::links::{CodeAnchor, CodeBlock, Link, Region};
+use heron_domain::{CodeAnchor, CodeBlock, Link, Region};
 
 use super::normalize_path;
 
@@ -1434,8 +1434,8 @@ pub(super) fn estimate_text_lines(
     lines.clamp(minimum_lines.max(1), max_lines.max(minimum_lines).max(1))
 }
 
-pub(super) fn region_kind_label(kind: heron_domain::links::RegionKind) -> String {
-    use heron_domain::links::RegionKind;
+pub(super) fn region_kind_label(kind: heron_domain::RegionKind) -> String {
+    use heron_domain::RegionKind;
     match kind {
         RegionKind::Assumption => "假设",
         RegionKind::Definition => "定义",
@@ -1449,8 +1449,8 @@ pub(super) fn region_kind_label(kind: heron_domain::links::RegionKind) -> String
     .to_string()
 }
 
-fn role_label(role: heron_domain::links::Role) -> String {
-    use heron_domain::links::Role;
+fn role_label(role: heron_domain::Role) -> String {
+    use heron_domain::Role;
     match role {
         Role::Implements => "实现",
         Role::Assumes => "假设",
@@ -1506,7 +1506,7 @@ pub(super) fn nearest_glyph_position(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use heron_domain::links::{
+    use heron_domain::{
         CodeAnchor, LinksFile, PageArea, QuoteAnchor, RegionKind, Review, Role, Source,
         TheoryAnchor, TheoryRange,
     };

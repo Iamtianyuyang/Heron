@@ -6,7 +6,7 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString,
     Style, TextRun, UTF16Selection, Window,
 };
-use heron_domain::links::{Link, Region, RegionKind, Role};
+use heron_domain::{Link, Region, RegionKind, Role};
 
 use super::design::tokens::{
     self, ACCENT, ACCENT_SOFT, DANGER as ERROR, DISABLED as FAINT, MUTED, PANEL, TEXT,

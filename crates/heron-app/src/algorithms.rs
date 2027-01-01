@@ -5,7 +5,7 @@ use std::io::Read;
 use std::path::Path;
 
 use heron_domain::parse_project_manifest;
-use heron_domain::paths::{encode_component, relative_path};
+use heron_domain::{encode_component, relative_path};
 use heron_index::{heading_slugs, slugify};
 
 use crate::code_memory::CodeLocation;

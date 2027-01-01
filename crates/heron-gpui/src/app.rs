@@ -20,7 +20,7 @@ use heron_app::{
 };
 
 pub use heron_app::startup::initial_project;
-use heron_domain::links::{Link, RegionKind};
+use heron_domain::{Link, RegionKind};
 use heron_editor::{EditorDocument, Position, TextRange};
 use heron_markdown::MarkdownModel;
 use heron_pdf::{NormalizedRect, PageText, PdfDocument, RenderOptions, RenderedPage};

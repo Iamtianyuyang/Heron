@@ -236,7 +236,7 @@ fn unconfirmed_muted_and_cross_document_positions_block_edits() {
         match case {
             "muted" => link.muted = true,
             "draft" => link.review = Review::Draft,
-            "reference" => link.role = heron_domain::links::Role::Reference,
+            "reference" => link.role = heron_domain::Role::Reference,
             _ => link.theory.heading.push("different".into()),
         }
         session.upsert_link(link).unwrap();

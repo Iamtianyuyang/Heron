@@ -1,6 +1,6 @@
 use super::{AppError, CheckpointLocation};
 use crate::session::blocks::selection::{lines, selected};
-use heron_domain::links::CodeAnchor;
+use heron_domain::CodeAnchor;
 
 pub(super) fn anchor_matches(text: &str, anchor: &CodeAnchor) -> bool {
     let Some(block) = selected(text, anchor) else {

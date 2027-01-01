@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use heron_domain::links::{CodeAnchor, Link, PageArea};
+use heron_domain::{CodeAnchor, Link, PageArea};
 use heron_domain::parse_project_manifest;
 use heron_pdf::{NormalizedRect, PageText, PdfDocument};
 use serde_json::{json, Map, Value};
@@ -97,7 +97,7 @@ impl ProjectView {
         if text.trim().is_empty() {
             return json!({"status":"no_text"});
         }
-        let excerpt = heron_domain::selection::clip(&text, MAX_DOCUMENT_CHUNK);
+        let excerpt = heron_domain::clip(&text, MAX_DOCUMENT_CHUNK);
         json!({"status":"exact","text":excerpt,"truncated":text!=excerpt})
     }
 

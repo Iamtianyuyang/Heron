@@ -24,7 +24,7 @@ pub(super) fn open_file(
         .path()
         .ok_or_else(|| format!("无效的文件路径：{path}"))?;
     Ok((
-        heron_domain::paths::relative_path(session.root(), resolved),
+        heron_domain::relative_path(session.root(), resolved),
         editor,
     ))
 }

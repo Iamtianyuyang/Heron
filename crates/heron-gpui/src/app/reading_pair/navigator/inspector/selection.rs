@@ -190,7 +190,7 @@ impl HeronApp {
 mod tests {
     use super::*;
     use crate::app::tests::legacy_contract_file;
-    use heron_domain::links::CodeBlock;
+    use heron_domain::CodeBlock;
 
     #[test]
     fn independent_code_takes_priority_and_a_missing_id_never_revives_the_old_link() {

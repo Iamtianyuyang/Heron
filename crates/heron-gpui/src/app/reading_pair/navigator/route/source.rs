@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::CodeAnchor;
+use heron_domain::CodeAnchor;
 
 pub(super) enum LinkSource {
     Located((u32, u32)),

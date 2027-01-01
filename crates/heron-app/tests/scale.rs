@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use heron_app::{open_project, ProjectSession};
-use heron_domain::links::{
+use heron_domain::{
     compare_links, CodeAnchor, Link, LinksFile, QuoteAnchor, Review, Role, Source, TheoryAnchor,
 };
 use heron_store::Database;

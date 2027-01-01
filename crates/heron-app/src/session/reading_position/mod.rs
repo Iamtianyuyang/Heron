@@ -1,5 +1,5 @@
 use super::{AppError, Arc, Database, ProjectLock, ProjectSession, ReadingPosition};
-use heron_domain::paths::is_safe_relative;
+use heron_domain::is_safe_relative;
 use std::collections::VecDeque;
 use std::sync::Weak;
 

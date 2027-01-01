@@ -6,7 +6,7 @@ use std::sync::mpsc::{self, Receiver};
 use std::thread;
 use std::time::Duration;
 
-use heron_domain::links::{CodeBlock, Evidence, LinksFile, LINKS_PATH};
+use heron_domain::{CodeBlock, Evidence, LinksFile, LINKS_PATH};
 use heron_domain::links_yaml;
 use heron_mcp::crypto::{
     b64_decode, b64_encode, channel_id, display_path, generate_p256_pkcs8_pem, now_ms,

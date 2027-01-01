@@ -30,7 +30,7 @@ fn flash_first_use_opens_the_first_link_after_the_cover_but_honors_saved_pages(
     let fixture = flash_project();
     let path = fixture.project.join(LINKS_PATH);
     let mut registry =
-        heron_domain::links::parse_links(&fs::read_to_string(&path).unwrap()).unwrap();
+        heron_domain::parse_links(&fs::read_to_string(&path).unwrap()).unwrap();
     // Reproduce a fresh export with an explicit code block. An inferred
     // unlinked pair must not take precedence over its real saved wire.
     registry
@@ -39,7 +39,7 @@ fn flash_first_use_opens_the_first_link_after_the_cover_but_honors_saved_pages(
     registry
         .links
         .retain(|link| link.region_id.as_deref() == Some("reg_hbm_bottleneck"));
-    registry.code_blocks.push(heron_domain::links::CodeBlock {
+    registry.code_blocks.push(heron_domain::CodeBlock {
         id: "source-block".into(),
         color: 0,
         code: registry.links[0].code.clone(),

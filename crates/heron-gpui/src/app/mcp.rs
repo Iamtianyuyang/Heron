@@ -12,8 +12,8 @@ use gpui::{
     InspectorElementId, IntoElement, LayoutId, MouseButton, PaintQuad, ShapedLine, SharedString,
     Style, TextRun, UTF16Selection, Window,
 };
-use heron_domain::links::{Region, Review};
-use heron_domain::selection::{encode_selection_material, CurrentSelectionSnapshot};
+use heron_domain::{Region, Review};
+use heron_domain::{encode_selection_material, CurrentSelectionSnapshot};
 use heron_mcp::desktop::{inspect_pairing, DesktopChannel, DesktopMaterial, DesktopSnapshot};
 use heron_mcp::desktop_worker::{spawn as spawn_mcp_worker, McpCommand, McpEvent, McpWorker};
 

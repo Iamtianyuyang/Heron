@@ -7,7 +7,7 @@ pub mod transfer;
 use super::{component, err, publish, publish_file, publish_files, Plan, FILE_LIMIT, LIMIT};
 use crate::sha256_hex;
 use crate::workspace::research_copy::ProjectRecords;
-use heron_domain::paths::{decode_relative_path, relative_path};
+use heron_domain::{decode_relative_path, relative_path};
 use rusqlite::{params, Connection, OpenFlags};
 use std::collections::BTreeMap;
 use std::fs;
@@ -146,7 +146,7 @@ fn checked_path(encoded: &str) -> Result<PathBuf, String> {
     if relative_path(Path::new(""), &path) != encoded
         || path.components().count() > 41
         || path.iter().any(|item| {
-            !item.to_str().is_some_and(component) || heron_domain::exclusions::is_runtime_dir(item)
+            !item.to_str().is_some_and(component) || heron_domain::is_runtime_dir(item)
         })
     {
         return Err("快照中有不支持的路径。".into());

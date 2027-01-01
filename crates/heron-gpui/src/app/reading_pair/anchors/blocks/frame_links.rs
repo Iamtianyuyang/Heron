@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::FrameLink;
+use heron_domain::FrameLink;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum FrameEnd {

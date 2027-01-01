@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::{CodeAnchor, PageArea, Role, TheoryAnchor, DRAWING_SCHEMA};
+use heron_domain::{CodeAnchor, PageArea, Role, TheoryAnchor, DRAWING_SCHEMA};
 use heron_domain::Failure;
 
 pub(super) fn pair(region_id: &str, link_id: &str) -> (Region, Link) {

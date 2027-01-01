@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::{CodeBlock, FrameEndpoint, FrameOwner, LinksFile};
+use heron_domain::{CodeBlock, FrameEndpoint, FrameOwner, LinksFile};
 use ports::{CustomPortSelection, Port};
 pub(in crate::app::reading_pair::anchors) use ports::{FrameKey, PortKey};
 pub(in crate::app::reading_pair::anchors) use route::Route;
@@ -217,7 +217,7 @@ impl Blocks {
     pub(super) fn shared_count_link(
         &self,
         file: &LinksFile,
-        link: &heron_domain::links::Link,
+        link: &heron_domain::Link,
         paper: bool,
     ) -> usize {
         self.connections

@@ -569,13 +569,13 @@ fn side_by_side_frames_to_one_code_line_keep_separate_gutter_lanes(cx: &mut Test
     }
 }
 
-fn region_ports(app: &HeronApp, region_id: &str) -> Vec<heron_domain::links::FramePort> {
+fn region_ports(app: &HeronApp, region_id: &str) -> Vec<heron_domain::FramePort> {
     app.session
         .as_ref()
         .unwrap()
         .registry()
         .file
-        .frame_ports_for_owner(&heron_domain::links::FrameOwner::Region {
+        .frame_ports_for_owner(&heron_domain::FrameOwner::Region {
             id: region_id.to_owned(),
         })
         .to_vec()
@@ -587,7 +587,7 @@ fn add_frame_port_at_menu(
     region_id: &str,
     frame: Bounds<Pixels>,
     position: Point<Pixels>,
-) -> heron_domain::links::FramePort {
+) -> heron_domain::FramePort {
     let before: Vec<String> = app.read_with(&*view, |app, _| {
         region_ports(app, region_id)
             .into_iter()

@@ -5,7 +5,7 @@ use gpui::{
     point, px, Bounds, ClipboardItem, Context, Focusable, KeyDownEvent, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ScrollEvent, UTF16Selection, Window,
 };
-use heron_domain::links::{
+use heron_domain::{
     CodeAnchor, CodeBlock, Link, LinksFile, Region, Review, Role, Source, TheoryAnchor,
 };
 use heron_store::MarginPosition;

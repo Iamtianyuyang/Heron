@@ -5,8 +5,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use heron_domain::exclusions::is_runtime_dir;
-use heron_domain::paths::{decode_relative_path, encode_component, relative_path};
+use heron_domain::is_runtime_dir;
+use heron_domain::{decode_relative_path, encode_component, relative_path};
 use heron_exec::is_link_or_reparse;
 
 use super::{AppError, DirectoryListing, TreeEntry, MAX_DIRECTORY_ENTRIES};

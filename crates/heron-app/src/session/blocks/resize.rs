@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use heron_domain::links::{association_identity, FrameOwner};
+use heron_domain::{association_identity, FrameOwner};
 use heron_store::workcopy::snapshot::research_copy::checkpoint;
 use heron_store::{sha256_hex, SourceDraftPath, WorkspaceError};
 

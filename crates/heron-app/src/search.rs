@@ -3,8 +3,8 @@ use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use heron_domain::exclusions::is_runtime_dir;
-use heron_domain::paths::{decode_relative_path, encode_component, relative_path};
+use heron_domain::is_runtime_dir;
+use heron_domain::{decode_relative_path, encode_component, relative_path};
 use heron_store::PROJECT_LOCK_FILE;
 
 use crate::files::read_source_text;

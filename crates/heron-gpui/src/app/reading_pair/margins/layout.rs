@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::PageArea;
+use heron_domain::PageArea;
 
 mod placement;
 

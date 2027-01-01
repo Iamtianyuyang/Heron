@@ -10,7 +10,7 @@ pub(super) struct TaskState {
     pub answer: Option<SelectionAnswer>,
     pub selected: Option<usize>,
     pub revealed_in: Cell<Option<gpui::Size<gpui::Pixels>>>,
-    pub preview: Option<heron_domain::links::PageArea>,
+    pub preview: Option<heron_domain::PageArea>,
     pub source_located: bool,
     pub ignored: HashSet<usize>,
     pub accepted: Cell<Option<(u64, [bool; MAX_PARTS])>>,
@@ -198,7 +198,7 @@ impl HeronApp {
                 } else {
                     task_title(state.job.intent)
                 }))
-                .child(caption(heron_domain::selection::snapshot_title(
+                .child(caption(heron_domain::snapshot_title(
                     &state.job.selection,
                 )));
             if state.expired() {
@@ -289,7 +289,7 @@ impl HeronApp {
                     .text_size(px(tokens::BODY))
                     .line_height(px(20.))
                     .whitespace_normal()
-                    .child(heron_domain::selection::clip(&item.quote.text, 250)),
+                    .child(heron_domain::clip(&item.quote.text, 250)),
             );
             if item.quote.text.trim().is_empty() {
                 return panel

@@ -50,7 +50,7 @@ fn busy_writer_keeps_verified_quick_link_interactive(cx: &mut TestAppContext) {
         assert!(!app.paper_box_active());
         app.undo_action(cx);
         assert_eq!(revision(app), baseline + 2);
-        original.schema = heron_domain::links::DRAWING_SCHEMA;
+        original.schema = heron_domain::DRAWING_SCHEMA;
         let session = app.session.as_ref().unwrap();
         assert_eq!(session.registry().file, original);
         assert_eq!(

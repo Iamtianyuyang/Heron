@@ -2,7 +2,7 @@ use super::*;
 use crate::app::reading_pair::page_loaded;
 use crate::app::tests::{pump_visual_until, setup_pdf_project, Fixture};
 use gpui::TestAppContext;
-use heron_domain::links::{parse_links, LINKS_PATH};
+use heron_domain::{parse_links, LINKS_PATH};
 use std::fs;
 
 const FIRST: &str = "papers/fixture.pdf";

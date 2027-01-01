@@ -6,10 +6,10 @@
 //! [`CurrentSelectionSnapshot`], and only the user's explicit share turns it
 //! into a channel row.
 
-use heron_domain::links::{
+use heron_domain::{
     CodeAnchor, FrameLink, Link, LinksFile, PageArea, QuoteAnchor, Region, TheoryAnchor,
 };
-use heron_domain::selection::{
+use heron_domain::{
     link_pair_label, theory_item_label, CodeAnchorView, CodeOrigin, CodeRangeItem,
     CurrentSelectionSnapshot, FrameLinkItem, LinkItem, LinkOrigin, QuoteView, SelectionCodeRef,
     SelectionPairing, SelectionPaperRef, TheoryAnchorView, TheoryOrigin, TheoryRangeItem,
@@ -232,7 +232,7 @@ pub(in crate::app) fn unsaved_link_item(
         link_id: None,
         region_id: theory.saved_region_id.clone(),
         origin: LinkOrigin::UnsavedDraftLink,
-        role: heron_domain::links::Role::Implements,
+        role: heron_domain::Role::Implements,
         note: String::new(),
         label: link_pair_label(&theory.label, &code.label),
         theory: TheoryAnchorView {
@@ -539,8 +539,8 @@ impl HeronApp {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use heron_domain::links::{Review, Role, Source, TheoryRange};
-    use heron_domain::selection::TheoryOrigin;
+    use heron_domain::{Review, Role, Source, TheoryRange};
+    use heron_domain::TheoryOrigin;
 
     fn area(page: u32) -> PageArea {
         PageArea {
@@ -652,7 +652,7 @@ mod tests {
                 },
                 area: Some(area(4)),
             },
-            kind: heron_domain::links::RegionKind::Other,
+            kind: heron_domain::RegionKind::Other,
             label: "反向过程".to_string(),
             summary: String::new(),
             source: Source::User,

@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::LinksFile;
+use heron_domain::LinksFile;
 
 /// The visible number is local to an outer region. Only a representative
 /// link index may identify a pair across frames (including aliases).

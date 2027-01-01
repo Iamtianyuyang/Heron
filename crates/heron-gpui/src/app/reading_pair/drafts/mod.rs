@@ -1,6 +1,6 @@
 use super::*;
 use gpui::Point;
-use heron_domain::paths::relative_path;
+use heron_domain::relative_path;
 use std::io::Read;
 
 mod close;

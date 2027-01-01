@@ -1,6 +1,6 @@
 use super::*;
 use heron_app::ReadingPairPreference;
-use heron_domain::links::CodeAnchor;
+use heron_domain::CodeAnchor;
 
 #[cfg(test)]
 mod tests;
@@ -45,7 +45,7 @@ impl HeronApp {
             let Some(path) = editor.path() else { return };
             if self.editor_error.is_some()
                 || !path.starts_with(session.root())
-                || heron_domain::paths::relative_path(session.root(), path) != pair.path
+                || heron_domain::relative_path(session.root(), path) != pair.path
             {
                 return;
             }

@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use heron_domain::links::{
+use heron_domain::{
     association_identity, compare_frame_ports, compare_port_bindings, FrameEndpoint, FrameOwner,
     FramePort, FramePortSet, FrameSide, PortBinding, MAX_FRAME_PORTS, MAX_FRAME_PORTS_PER_OWNER,
 };

@@ -4,7 +4,7 @@ use super::*;
 use crate::app::reading_pair::{drag_box, page_loaded};
 use crate::app::tests::{click, pump_visual_until, setup_pdf_project};
 use gpui::{TestAppContext, VisualTestContext};
-use heron_domain::links::LINKS_PATH;
+use heron_domain::LINKS_PATH;
 
 fn stage(app: &HeronApp) -> Option<&Stage> {
     app.snapshot_ui

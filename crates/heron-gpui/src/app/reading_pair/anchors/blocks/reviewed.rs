@@ -92,7 +92,7 @@ impl HeronApp {
         if existing.is_none()
             && file.regions.iter().any(|r| {
                 r.theory.path == doc.path
-                    && r.source == heron_domain::links::Source::User
+                    && r.source == heron_domain::Source::User
                     && r.theory
                         .area
                         .as_ref()

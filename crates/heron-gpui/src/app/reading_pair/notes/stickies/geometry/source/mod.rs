@@ -103,7 +103,7 @@ impl Source {
         let root = app.session.as_ref()?.root();
         let path = editor.path()?;
         if !path.starts_with(root)
-            || heron_domain::paths::relative_path(root, path) != app.reading_pair.as_ref()?.path
+            || heron_domain::relative_path(root, path) != app.reading_pair.as_ref()?.path
         {
             return None;
         }

@@ -405,7 +405,7 @@ fn collect_files(root: &Path, limits: &Limits, files: &mut Vec<HashFile>) -> Res
                 }
                 // The same encoded relative path the index reports, so two
                 // names that differ only in an invalid byte frame differently.
-                let relative = heron_domain::paths::relative_path(root, &path);
+                let relative = heron_domain::relative_path(root, &path);
                 // A file that cannot be resolved (deleted, locked, or a
                 // dangling link) still contributes its path and a skip tag so
                 // the revision stays sensitive to the file set.

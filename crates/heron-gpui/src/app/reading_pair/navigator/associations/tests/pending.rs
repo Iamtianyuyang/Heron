@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::parse_links;
+use heron_domain::parse_links;
 
 #[gpui::test]
 fn old_presses_expire_across_filter_revision_and_project_changes(cx: &mut TestAppContext) {

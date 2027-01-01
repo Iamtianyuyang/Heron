@@ -2,7 +2,7 @@
 //! File contents always go through ProjectView's checked, contained reader.
 use super::{fs, is_link_or_reparse, project_path_parts, ProjectView, MAX_CODE_BYTES};
 use crate::selection_task::{source_path, source_revision};
-use heron_domain::links::LinksFile;
+use heron_domain::LinksFile;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::HashSet;

@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::{links_yaml, parse_links, FrameEndpoint, FrameLink, FrameSide, PageArea};
+use heron_domain::{links_yaml, parse_links, FrameEndpoint, FrameLink, FrameSide, PageArea};
 use heron_store::sha256_hex;
 
 const PAPER: &str = "papers/flash-attention.pdf";

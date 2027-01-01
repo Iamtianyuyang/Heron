@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::{FrameEndpoint, FrameOwner, FrameSide};
+use heron_domain::{FrameEndpoint, FrameOwner, FrameSide};
 use heron_domain::Failure;
 
 fn commit_block(session: &mut ProjectSession, mut edit: BlockEdit) -> ProjectState {

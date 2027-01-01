@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::Region;
+use heron_domain::Region;
 
 impl HeronApp {
     pub(in crate::app) fn check_pdf_excerpt(&self, link: &Link, region: Option<&Region>) -> bool {

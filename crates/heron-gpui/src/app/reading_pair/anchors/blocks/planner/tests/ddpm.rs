@@ -1,7 +1,7 @@
 //! Exercise the real text-layer citation geometry against printed ink.
 use super::*;
 use crate::app::mcp_selection::{area_rect, cited_area};
-use heron_domain::links::PageArea;
+use heron_domain::PageArea;
 use heron_pdf::{PdfDocument, RenderOptions};
 
 #[test]

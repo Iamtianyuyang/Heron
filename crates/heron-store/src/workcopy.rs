@@ -4,7 +4,7 @@
 pub mod checkout;
 pub mod snapshot;
 
-use heron_domain::exclusions::is_runtime_dir;
+use heron_domain::is_runtime_dir;
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};

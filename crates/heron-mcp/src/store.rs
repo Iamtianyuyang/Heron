@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use heron_domain::links::{Link, Region, Review, Role};
+use heron_domain::{Link, Region, Review, Role};
 use heron_store::{Database, LoadedRegistry, ProjectState, WorkspaceError};
 
 pub struct SnapshotStore {
@@ -182,7 +182,7 @@ fn load_snapshot(database: &Database, root: &Path) -> Result<LoadedRegistry, Sna
 fn load_writable(
     database: &Database,
     root: &Path,
-) -> Result<(ProjectState, heron_domain::links::LinksFile), SnapshotError> {
+) -> Result<(ProjectState, heron_domain::LinksFile), SnapshotError> {
     let state = database
         .project_state_by_root(root)
         .map_err(|_| SnapshotError::Unavailable)?

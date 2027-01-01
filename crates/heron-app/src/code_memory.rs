@@ -16,7 +16,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use heron_domain::paths::{decode_relative_path, encode_component, is_safe_relative_path};
+use heron_domain::{decode_relative_path, encode_component, is_safe_relative_path};
 use heron_store::sha256_hex;
 use serde_json::{json, Value};
 
@@ -1553,7 +1553,7 @@ fn project_code_roots(root: &Path) -> Vec<String> {
     let Ok(text) = String::from_utf8(bytes) else {
         return fallback;
     };
-    let Ok(manifest) = heron_domain::project::parse_project_manifest(&text) else {
+    let Ok(manifest) = heron_domain::parse_project_manifest(&text) else {
         return fallback;
     };
     if manifest.code_roots.is_empty() {

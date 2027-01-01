@@ -1,7 +1,7 @@
 use std::fs;
 
 use gpui::TestAppContext;
-use heron_domain::links::{LinksFile, LINKS_PATH};
+use heron_domain::{LinksFile, LINKS_PATH};
 use heron_domain::links_yaml;
 
 use super::*;

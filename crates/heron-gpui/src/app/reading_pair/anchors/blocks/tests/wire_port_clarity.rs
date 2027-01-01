@@ -1,8 +1,8 @@
 use super::locked::paired;
 use super::*;
-use heron_domain::links::{FrameOwner, FrameSide};
+use heron_domain::{FrameOwner, FrameSide};
 
-fn region_custom_ports(app: &HeronApp, region_id: &str) -> Vec<heron_domain::links::FramePort> {
+fn region_custom_ports(app: &HeronApp, region_id: &str) -> Vec<heron_domain::FramePort> {
     app.session
         .as_ref()
         .unwrap()
@@ -239,7 +239,7 @@ fn region_port_by_id(
     app: &HeronApp,
     region_id: &str,
     port_id: &str,
-) -> heron_domain::links::FramePort {
+) -> heron_domain::FramePort {
     region_custom_ports(app, region_id)
         .into_iter()
         .find(|port| port.id == port_id)

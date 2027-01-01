@@ -1,5 +1,5 @@
 use heron_app::ProjectSession;
-use heron_domain::links::{
+use heron_domain::{
     CodeAnchor, Link, PageArea, QuoteAnchor, Region, RegionKind, Review, Role, Source,
     TheoryAnchor, TheoryRange,
 };

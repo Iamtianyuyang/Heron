@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::{
+use heron_domain::{
     links_yaml, CodeAnchor, FrameEndpoint, FrameLink, FrameOwner, FramePort, FrameSide,
 };
 

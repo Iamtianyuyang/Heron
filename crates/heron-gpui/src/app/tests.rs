@@ -10,7 +10,7 @@ use heron_app::{
     CodeSymbolKind, CodeSymbolLanguage, ModuleStatus, Outline, OutlineSymbol,
     DRAFT_CONFLICT_MESSAGE, DRAFT_EXISTS_MESSAGE, INVALID_DRAFT_TITLE_MESSAGE,
 };
-use heron_domain::links::{CodeBlock, Evidence, LinksFile, PageArea, RegionKind, Role, LINKS_PATH};
+use heron_domain::{CodeBlock, Evidence, LinksFile, PageArea, RegionKind, Role, LINKS_PATH};
 use heron_domain::links_yaml;
 use heron_markdown::BlockKind;
 
@@ -7541,7 +7541,7 @@ fn mcp_current_selection_expands_saved_region_only_on_request(cx: &mut TestAppCo
     assert_eq!(expanded.theory_ranges.len(), 1);
     assert_eq!(
         expanded.theory_ranges[0].origin,
-        heron_domain::selection::TheoryOrigin::SavedRegion
+        heron_domain::TheoryOrigin::SavedRegion
     );
     assert_eq!(
         expanded.theory_ranges[0].saved_region_id.as_deref(),

@@ -1,7 +1,7 @@
 use super::*;
 use gpui::Point;
 use heron_app::CodeFrameRange;
-use heron_domain::links::CodeAnchor;
+use heron_domain::CodeAnchor;
 
 mod pointer;
 #[cfg(test)]

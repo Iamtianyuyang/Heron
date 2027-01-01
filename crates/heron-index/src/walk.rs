@@ -4,7 +4,7 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use heron_domain::paths::relative_path;
+use heron_domain::relative_path;
 
 use crate::IndexDiagnostic;
 

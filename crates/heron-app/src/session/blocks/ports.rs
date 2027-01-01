@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use heron_domain::links::{
+use heron_domain::{
     compare_frame_links, compare_frame_ports, compare_port_bindings, FrameEndpoint, FrameOwner,
     FramePort, FrameSide, LinksFile,
 };
@@ -352,12 +352,12 @@ pub(super) fn link_binding(
     link: &Link,
     paper_port: Option<String>,
     code_port: Option<String>,
-) -> Result<Option<heron_domain::links::PortBinding>, AppError> {
+) -> Result<Option<heron_domain::PortBinding>, AppError> {
     validate_port_selection(file, link, paper_port.as_deref(), code_port.as_deref())?;
     if paper_port.is_none() && code_port.is_none() {
         return Ok(None);
     }
-    Ok(Some(heron_domain::links::PortBinding {
+    Ok(Some(heron_domain::PortBinding {
         link_id: link.id.clone(),
         paper_port,
         code_port,

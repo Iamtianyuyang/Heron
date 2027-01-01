@@ -4,7 +4,7 @@ use super::{
     ProjectSession, ProjectState, Region,
 };
 use crate::{files::read_regular_bytes, CodeAnchor, MAX_TEXT_BYTES};
-use heron_domain::links::{PageArea, PortBinding, Review, Role, Source, TheoryAnchor};
+use heron_domain::{PageArea, PortBinding, Review, Role, Source, TheoryAnchor};
 use heron_store::sha256_hex;
 use std::path::PathBuf;
 use std::time::SystemTime;

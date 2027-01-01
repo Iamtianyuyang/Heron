@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use heron_domain::links::{RegionKind, Role};
+use heron_domain::{RegionKind, Role};
 
 pub const MAX_LABEL_BYTES: usize = 200;
 pub const MAX_SUMMARY_BYTES: usize = 2_000;

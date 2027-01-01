@@ -5,7 +5,7 @@ use crate::app::reading_pair::{drag_box, page_loaded};
 use crate::app::tests::{click, pump_visual_until, setup_pdf_project, Fixture};
 use crate::app::SearchResult;
 use gpui::{TestAppContext, VisualTestContext};
-use heron_domain::links::LINKS_PATH;
+use heron_domain::LINKS_PATH;
 
 fn finish_request(app: &Entity<HeronApp>, view: &mut VisualTestContext) {
     pump_visual_until(view, app, |app| {

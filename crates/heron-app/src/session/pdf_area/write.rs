@@ -2,7 +2,7 @@ use super::{
     file_stamp, recapture, AppError, PageArea, PdfAreaEdit, ProjectSession, ProjectState, Region,
 };
 use crate::session::registry_write::RegistryWrite;
-use heron_domain::links::{compare_links, compare_regions, Link};
+use heron_domain::{compare_links, compare_regions, Link};
 use heron_store::WorkspaceError;
 use std::path::PathBuf;
 use std::time::SystemTime;

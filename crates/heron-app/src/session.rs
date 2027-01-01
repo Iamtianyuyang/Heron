@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use heron_domain::links::{
+use heron_domain::{
     compare_code_blocks, compare_evidence, compare_frame_links, compare_links, compare_regions,
     CodeBlock, Evidence, FrameLink, Link, Region,
 };
@@ -702,7 +702,7 @@ mod tests {
 
     use std::fs;
 
-    use heron_domain::links::{
+    use heron_domain::{
         LinksFile, QuoteAnchor, Region, RegionKind, Review, Source, TheoryRange, LINKS_PATH,
     };
     use heron_domain::links_yaml;

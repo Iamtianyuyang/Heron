@@ -85,7 +85,7 @@ fn quick_links_keep_the_draft_and_selection_after_external_changes(cx: &mut Test
         assert_eq!(mark.number, 1);
         assert_eq!(app.editor.as_ref().unwrap().selection(), mark.range);
         let mut expected = file;
-        expected.schema = heron_domain::links::DRAWING_SCHEMA;
+        expected.schema = heron_domain::DRAWING_SCHEMA;
         assert_eq!(
             app.session.as_ref().unwrap().registry().file.schema,
             expected.schema

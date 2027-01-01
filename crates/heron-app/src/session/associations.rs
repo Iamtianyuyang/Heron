@@ -1,5 +1,5 @@
 use super::{AppError, Database, Link, ProjectSession, Region};
-use heron_domain::links::{LinksFile, Role};
+use heron_domain::{LinksFile, Role};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 

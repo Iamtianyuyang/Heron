@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{self, BufRead, Write};
 
-use heron_domain::links::{Link, LinksFile, Region, Review, Role};
+use heron_domain::{Link, LinksFile, Region, Review, Role};
 use serde_json::{json, Map, Value};
 
 use crate::channel::WAITING as CHANNEL_WAITING;

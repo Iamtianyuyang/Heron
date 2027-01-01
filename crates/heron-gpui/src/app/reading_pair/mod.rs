@@ -325,9 +325,9 @@ impl HeronApp {
 
 /// 启动时选中的右侧源码：已有保存在论文上的关联、已有代码块，或 `code/` 目录推断出的文件。
 enum StartupSource {
-    Located(String, heron_domain::links::CodeAnchor),
+    Located(String, heron_domain::CodeAnchor),
     Link { id: String, path: String },
-    Code(heron_domain::links::CodeAnchor),
+    Code(heron_domain::CodeAnchor),
     Path(String),
 }
 

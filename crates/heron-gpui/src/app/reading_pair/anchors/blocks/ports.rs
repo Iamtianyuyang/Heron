@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::{CodeAnchor, FrameOwner, FramePort, FrameSide, Link, LinksFile};
+use heron_domain::{CodeAnchor, FrameOwner, FramePort, FrameSide, Link, LinksFile};
 
 mod spread;
 pub(in crate::app::reading_pair::anchors) use spread::SpreadCache;

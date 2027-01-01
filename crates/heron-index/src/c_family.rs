@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use heron_domain::paths::relative_path;
+use heron_domain::relative_path;
 use tree_sitter::{Node, Parser};
 
 use crate::walk::{

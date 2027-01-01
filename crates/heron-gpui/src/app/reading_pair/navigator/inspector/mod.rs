@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::{CodeAnchor, LinksFile, Region};
+use heron_domain::{CodeAnchor, LinksFile, Region};
 use route::Route;
 
 mod actions;

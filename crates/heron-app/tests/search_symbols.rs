@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use heron_app::{search_project_symbols, search_regions, AppError, RegionSearchHit};
-use heron_domain::links::{QuoteAnchor, Region, RegionKind, Review, Source, TheoryRange};
+use heron_domain::{QuoteAnchor, Region, RegionKind, Review, Source, TheoryRange};
 use tempfile::tempdir;
 
 fn write(root: &Path, relative: &str, contents: &str) {

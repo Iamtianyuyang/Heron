@@ -1,7 +1,7 @@
 use std::path::Path;
 
-use heron_domain::exclusions::is_runtime_dir;
-use heron_domain::paths::{decode_relative_path, relative_path};
+use heron_domain::is_runtime_dir;
+use heron_domain::{decode_relative_path, relative_path};
 use rusqlite::{params, types::ValueRef, Row};
 
 use super::{now_ms, require_project, Database, WorkspaceError};

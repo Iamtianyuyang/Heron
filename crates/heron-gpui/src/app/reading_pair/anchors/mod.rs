@@ -1,7 +1,7 @@
 use std::cell::Cell;
 
 use gpui::{MouseButton, Point};
-use heron_domain::links::{
+use heron_domain::{
     CodeAnchor, PageArea, QuoteAnchor, Region, Review, Role, Source, TheoryAnchor, TheoryRange,
 };
 

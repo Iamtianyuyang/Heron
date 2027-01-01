@@ -24,7 +24,7 @@ enum Mutation {
         area: PageArea,
         code_id: Option<String>,
         link: Link,
-        binding: Option<heron_domain::links::PortBinding>,
+        binding: Option<heron_domain::PortBinding>,
     },
 }
 

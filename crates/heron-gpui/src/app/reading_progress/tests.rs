@@ -30,7 +30,7 @@ fn disk_page(app: &HeronApp) -> Option<u32> {
 
 #[gpui::test]
 fn reopens_unlinked_pdf_from_recent_positions(cx: &mut TestAppContext) {
-    use heron_domain::links::{LinksFile, LINKS_PATH};
+    use heron_domain::{LinksFile, LINKS_PATH};
     use std::fs;
 
     let fixture = setup_pdf_project(false);

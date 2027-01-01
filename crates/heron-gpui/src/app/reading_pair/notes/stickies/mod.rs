@@ -144,7 +144,7 @@ impl HeronApp {
                         let path = editor.path()?;
                         let root = self.session.as_ref()?.root();
                         (path.starts_with(root)
-                            && heron_domain::paths::relative_path(root, path) == pair.path)
+                            && heron_domain::relative_path(root, path) == pair.path)
                             .then(|| editor.file_hash())
                     });
                 anchor.matches_source(&pair.path, verified)

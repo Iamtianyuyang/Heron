@@ -1,6 +1,6 @@
 use super::*;
 use heron_app::{CheckpointInput, CheckpointLocation};
-use heron_domain::links::Link;
+use heron_domain::Link;
 
 mod resume;
 #[cfg(test)]

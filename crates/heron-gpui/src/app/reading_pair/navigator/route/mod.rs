@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::Region;
+use heron_domain::Region;
 
 mod copy_edit;
 mod source;

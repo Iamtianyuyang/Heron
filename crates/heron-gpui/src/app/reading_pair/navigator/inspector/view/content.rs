@@ -123,7 +123,7 @@ mod tests {
         let region = &mut file.regions[0];
         region.theory.path = "papers/ddpm.pdf".into();
         region.theory.start.text.clear();
-        region.theory.area = Some(heron_domain::links::PageArea {
+        region.theory.area = Some(heron_domain::PageArea {
             page: 4,
             left: 10_000,
             top: 250_000,

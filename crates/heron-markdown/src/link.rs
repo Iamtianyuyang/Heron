@@ -1,4 +1,4 @@
-use heron_domain::paths::is_safe_relative;
+use heron_domain::is_safe_relative;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkTarget {

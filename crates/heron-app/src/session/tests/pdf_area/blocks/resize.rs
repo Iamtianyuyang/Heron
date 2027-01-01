@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::{FrameEndpoint, FrameOwner, FrameSide, DRAWING_SCHEMA};
+use heron_domain::{FrameEndpoint, FrameOwner, FrameSide, DRAWING_SCHEMA};
 
 fn commit_block(session: &mut ProjectSession, mut edit: BlockEdit) -> ProjectState {
     let revision = session.state().registry_revision;

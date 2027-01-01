@@ -1,5 +1,5 @@
 use super::*;
-use heron_domain::links::FramePort;
+use heron_domain::FramePort;
 use ports::Endpoint;
 
 mod port;
@@ -250,7 +250,7 @@ impl Overlay {
             {
                 let center = ports::custom_port_center(
                     self.ports[source].bounds,
-                    &heron_domain::links::FramePort {
+                    &heron_domain::FramePort {
                         id: source_info
                             .key
                             .port

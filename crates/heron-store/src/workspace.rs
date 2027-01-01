@@ -3,13 +3,13 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
-use heron_domain::links::{
+use heron_domain::{
     association_identity, sanitize_frame_link_color, CodeAnchor, CodeBlock, Evidence, FrameLink,
     FrameOwner, Link, LinksFile, PageArea, QuoteAnchor, Region, RegionKind, Review, Role, Source,
     TheoryAnchor, TheoryRange, CUSTOM_PORTS_SCHEMA, DRAWING_SCHEMA, FRAME_LINKS_SCHEMA, LINKS_PATH,
     LINKS_SCHEMA,
 };
-use heron_domain::paths::is_safe_relative;
+use heron_domain::is_safe_relative;
 use heron_domain::{links_yaml, parse_links, parse_links_lenient};
 use rusqlite::{named_params, params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};

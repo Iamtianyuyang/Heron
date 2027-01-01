@@ -281,7 +281,7 @@ impl HeronApp {
             )
             .tooltip(move |_, cx| {
                 let full = if let Row::Entry(entry) = &tip {
-                    heron_domain::paths::decode_relative_path(&entry.path)
+                    heron_domain::decode_relative_path(&entry.path)
                         .map(|path| path.to_string_lossy().replace('\\', "/"))
                         .unwrap_or_else(|| entry.path.clone())
                 } else {

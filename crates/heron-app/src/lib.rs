@@ -38,7 +38,7 @@ pub use files::{
     list_directory, read_text_file, DirectoryContext, DirectoryCursor, DirectoryListing,
     DirectoryPage, TextDocument, TreeEntry, MAX_TEXT_BYTES,
 };
-pub use heron_domain::links::{
+pub use heron_domain::{
     CodeAnchor, FrameEndpoint, FrameOwner, FramePort, FramePortSet, FrameSide, PortBinding,
 };
 pub use heron_domain::AppError;

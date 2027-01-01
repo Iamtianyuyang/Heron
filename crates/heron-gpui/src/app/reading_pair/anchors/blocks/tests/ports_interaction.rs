@@ -1,6 +1,6 @@
 use super::locked::paired;
 use super::*;
-use heron_domain::links::{FrameOwner, FramePort, FrameSide};
+use heron_domain::{FrameOwner, FramePort, FrameSide};
 
 fn right_click(view: &mut VisualTestContext, position: Point<Pixels>) {
     view.simulate_mouse_down(position, MouseButton::Right, Modifiers::none());

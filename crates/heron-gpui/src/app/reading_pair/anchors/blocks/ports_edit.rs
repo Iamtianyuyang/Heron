@@ -1,6 +1,6 @@
 use super::*;
 use heron_app::FrameEndpoint;
-use heron_domain::links::{FrameOwner, FrameSide};
+use heron_domain::{FrameOwner, FrameSide};
 
 fn endpoint_for(selection: &ports::CustomPortSelection) -> FrameEndpoint {
     if selection.endpoint.paper {

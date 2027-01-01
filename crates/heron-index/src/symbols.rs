@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use heron_domain::paths::relative_path;
+use heron_domain::relative_path;
 use tree_sitter::{Node, Parser, Tree};
 
 use crate::slug::{heading_slugs, slugify};

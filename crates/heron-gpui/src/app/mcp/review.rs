@@ -3,8 +3,8 @@
 use super::ask::{caption, heading, TaskState};
 use super::*;
 use crate::app::{design::controls, mcp_selection::area_rect, CenterView};
-use heron_domain::links::{CodeAnchor, PageArea};
-use heron_domain::selection::clip;
+use heron_domain::{CodeAnchor, PageArea};
+use heron_domain::clip;
 use heron_mcp::crypto::is_uuid_format;
 use heron_mcp::selection_task::{Intent, SelectionAnswer, SelectionPart, SourceRange, MAX_PARTS};
 
@@ -497,7 +497,7 @@ impl HeronApp {
                         cx,
                     )),
             )
-            .child(caption(heron_domain::selection::snapshot_title(
+            .child(caption(heron_domain::snapshot_title(
                 &state.job.selection,
             )))
             .child(
@@ -685,7 +685,7 @@ impl HeronApp {
                                             && link.code.path == source.file
                                             && link.code.start == source.start
                                             && link.code.end == source.end
-                                            && link.role == heron_domain::links::Role::Implements
+                                            && link.role == heron_domain::Role::Implements
                                             && link.code.snippet.trim() == source.excerpt.trim()
                                     })
                                 })

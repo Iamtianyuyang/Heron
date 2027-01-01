@@ -3,7 +3,7 @@ use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
 
-use heron_domain::links::LinksFile;
+use heron_domain::LinksFile;
 use heron_store::Database;
 use rusqlite::{params, Connection};
 use tempfile::tempdir;

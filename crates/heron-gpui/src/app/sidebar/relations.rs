@@ -2,7 +2,7 @@
 //! list is replaced. Both lists are projections of the same versioned registry.
 use super::*;
 use heron_app::session::associations::{Hit, Version};
-use heron_domain::links::Region;
+use heron_domain::Region;
 
 mod keyboard;
 mod view;

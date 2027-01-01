@@ -3,7 +3,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use heron_domain::links::Region;
+use heron_domain::Region;
 use heron_index::{
     index_c_family, index_plugin, plugin_signature, IndexDiagnostic, PluginSignature,
 };

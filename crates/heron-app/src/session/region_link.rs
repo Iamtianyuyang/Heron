@@ -2,7 +2,7 @@ use super::{
     compare_links, compare_regions, insert_sorted, AppError, Link, ProjectSession, ProjectState,
     Region,
 };
-use heron_domain::links::Source;
+use heron_domain::Source;
 
 fn nest_pdf_box(regions: &[Region], region: &mut Region) -> Result<Vec<usize>, AppError> {
     let Some(area) = &region.theory.area else {

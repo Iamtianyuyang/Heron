@@ -441,7 +441,7 @@ mod tests {
             database
                 .initialize_registry(
                     &state.project_key,
-                    &heron_domain::links::LinksFile::default(),
+                    &heron_domain::LinksFile::default(),
                 )
                 .unwrap()
         };

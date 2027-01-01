@@ -4,9 +4,9 @@ use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
 use encoding_rs::{Encoding, UTF_8};
-use heron_domain::paths::relative_path;
+use heron_domain::relative_path;
 
-use heron_domain::paths::decode_relative_path;
+use heron_domain::decode_relative_path;
 use heron_domain::AppError;
 use heron_exec::{file_link_count, is_link_or_reparse, read_at_most};
 

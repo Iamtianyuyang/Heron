@@ -1,6 +1,6 @@
 //! Explicit, short-lived tasks sent by a paired desktop. Nothing in this
 //! protocol commits an edit. The desktop owns the physical PDF coordinates.
-use heron_domain::selection::{CurrentSelectionSnapshot, SELECTION_FORMAT};
+use heron_domain::{CurrentSelectionSnapshot, SELECTION_FORMAT};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
