@@ -67,6 +67,31 @@ and keep the screenshots and logs as evidence.
   TypeScript, Vite, Tauri, WebView shell, Node build step or TypeScript
   protocol. No third-party API relay or proxy services.
 
+## Module boundaries
+
+When writing, refactoring, or reviewing code, enforce Modular Monolith boundary
+principles:
+
+- **Cohesion & File Size**: Organize modules by business/functional domain. Keep
+  each file focused on a single responsibility within a readable line range
+  (target 200–400 lines; trigger a split review above 600–800 lines). Never
+  split files arbitrarily just to hit a line count.
+- **Explicit Contracts**: Expose each module's API and DTOs solely through a
+  single public entry point (e.g., `index`, `mod`, `__init__`, or public header).
+  Treat all internal files as private and forbid deep cross-module imports.
+- **Acyclic Unidirectional Dependencies**: Keep the dependency graph a strict
+  DAG. No circular dependencies or upward cross-layer calls; decouple
+  cross-module communication via explicit interfaces, events, or dependency
+  inversion.
+- **Decoupling Over DRY**: Prefer minor, localized duplication (e.g.,
+  module-specific DTOs or simple helpers) over premature shared libraries that
+  tightly couple independent modules.
+
+No automated check enforces the line ranges; the split review is a judgment call
+recorded in the change that touches an over-size file. Layer direction is
+enforced mechanically — see the `layers-check --strict` row under *Changing the
+app*.
+
 ## Changing the app
 
 - Read [the subsystem references](docs/subsystems/README.md) for the behavior a
