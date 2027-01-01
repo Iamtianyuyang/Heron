@@ -245,7 +245,7 @@ impl HeronApp {
 
     pub(in crate::app) fn create_writing_draft(
         &mut self,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if self.center_view != CenterView::Writing
@@ -270,7 +270,8 @@ impl HeronApp {
                     message: message.clone(),
                 };
                 if message == INVALID_DRAFT_TITLE_MESSAGE {
-                    self.writing_ui.clear_input_focus();
+                    // 标题为空时把光标留在标题框里，让用户接着补字，而不是清掉焦点让他重来一次。
+                    self.focus_writing_field(WritingField::NewTitle, window, cx);
                 }
                 cx.notify();
                 return;

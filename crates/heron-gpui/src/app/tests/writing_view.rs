@@ -224,7 +224,10 @@ fn writing_title_input_uses_utf16_ime_selection_and_validates_titles(cx: &mut Te
             Some(INVALID_DRAFT_TITLE_MESSAGE)
         );
         assert!(app.status.tone == Tone::Error);
-        assert!(app.writing_ui.active_field.is_none());
+        assert_eq!(
+            app.writing_ui.active_field,
+            Some(writing::WritingField::NewTitle)
+        );
         assert!(app.writing_ui.document.is_none());
     });
     assert!(!fixture.project.join("theory/坏/标题.md").exists());

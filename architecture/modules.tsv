@@ -104,7 +104,7 @@ crates/heron-app/src/search.rs	483	400-600
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/frame_links/linking.rs	481	400-600
 crates/heron-gpui/src/app/algorithms/detail.rs	480	400-600
 crates/heron-app/src/code_symbols.rs	478	400-600
-crates/heron-gpui/src/app/writing/preview.rs	477	400-600
+crates/heron-gpui/src/app/writing/preview.rs	478	400-600
 crates/heron-app/src/code_memory/protocol.rs	474	400-600
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/code_resize.rs	474	400-600
 crates/heron-gpui/src/app/tests/code_outline_view.rs	474	400-600
@@ -118,11 +118,11 @@ crates/heron-store/src/workspace/tests/positions.rs	463	400-600
 crates/heron-gpui/src/app/reading_pair/drafts/tests/search.rs	462	400-600
 crates/heron-gpui/src/app/algorithms/references.rs	460	400-600
 crates/heron-gpui/src/app/inspector_edit/fields.rs	457	400-600
+crates/heron-gpui/src/app/tests/writing_view.rs	456	400-600
 crates/heron-gpui/src/app/types.rs	455	400-600
 crates/heron-gpui/src/app/writing/session.rs	455	400-600
 crates/heron-store/src/db.rs	454	400-600
 crates/heron-app/src/session/blocks/resize.rs	453	400-600
-crates/heron-gpui/src/app/tests/writing_view.rs	453	400-600
 crates/heron-index/src/symbols/tests/mod.rs	451	400-600
 crates/heron-index/src/implementation.rs	448	400-600
 crates/heron-gpui/src/app/reading_pair/anchors/parameters/tests.rs	446	400-600
@@ -261,6 +261,7 @@ crates/heron-gpui/src/app/reading_pair/annotate/tests.rs	309	under-400
 crates/heron-gpui/src/app/reading_pair/navigator/inspector/view.rs	309	under-400
 crates/heron-gpui/src/performance.rs	309	under-400
 crates/heron-gpui/src/app/tests/canvas_nesting.rs	308	under-400
+crates/heron-gpui/src/app/snapshots/element.rs	307	under-400
 crates/heron-gpui/src/app/design/tokens.rs	304	under-400
 crates/heron-gpui/src/app/reading_pair/anchors/tests.rs	304	under-400
 crates/heron-gpui/src/app/construct.rs	303	under-400
@@ -287,7 +288,6 @@ crates/heron-app/src/session/tests/research_copy.rs	288	under-400
 crates/heron-gpui/src/app/reading_pair/notes/stickies/geometry/mod.rs	286	under-400
 crates/heron-gpui/src/app/reading_pair/split/gesture.rs	286	under-400
 crates/heron-domain/src/links/parse.rs	284	under-400
-crates/heron-gpui/src/app/snapshots/element.rs	284	under-400
 crates/heron-app/tests/search_symbols.rs	283	under-400
 crates/heron-gpui/src/app/reading_pair/notes/stickies/geometry/tests.rs	281	under-400
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/density.rs	280	under-400
