@@ -1,0 +1,856 @@
+\documentclass[UTF8,a4paper,11pt]{ctexart}
+
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,backgrounds,fit,calc}
+\usepackage{booktabs}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{fancyvrb}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcommand{\pb}{\allowbreak}
+
+\setlength{\parskip}{0.35em}
+\setlength{\parindent}{2em}
+\setlength{\emergencystretch}{6em}
+\tolerance=2000
+\renewcommand{\arraystretch}{1.25}
+\hyphenpenalty=800
+\exhyphenpenalty=400
+
+\title{Heron 三层架构与 Rust + GPUI 迁移现状}
+\date{}
+
+\begin{document}
+\maketitle
+
+\noindent
+这份文档描述的是仓库 \texttt{Heron} 在当前提交上的真实结构，不是目标态的理想图。
+三层怎么分、为什么这么分、以及「还差多少没搬」，全部以
+\texttt{architecture\pb/} 目录下的四张表和 \texttt{tools\pb/layers-check} 这一个程序为准；
+本文档只做解释与索引，不构成第二个事实来源。文中每条结构描述都在附录
+「路径与函数核对表」里给出对应证据，路径一律相对仓库根书写。
+
+文中的 crate 依赖一律指 heron 内部的路径依赖（\texttt{[dependencies]} 里的
+\texttt{heron-*} 项），第三方依赖不在描述范围内。
+
+\tableofcontents
+
+\section{分层职责与判定标准}
+
+\subsection{三层各自做什么、不做什么}
+
+三层的定义在 \texttt{architecture\pb/README.md} 的表格里，判定方法是「拿一个文件问自己」。
+本节的「不做什么」是同一套定义的反面，用来挡住那些看起来合理、实际会造成跨层引用的写法。
+
+\begin{longtable}{@{}L{0.16\textwidth}L{0.32\textwidth}L{0.42\textwidth}@{}}
+\toprule
+层 & 做什么 & 不做什么 \\
+\midrule
+\endhead
+\textbf{presentation}\newline 表现层 &
+把状态画成界面，把输入翻译成命令。窗口、视图、设计系统、输入绑定、绘制都在这一层。 &
+不判断业务对错：不决定「这次修改该不该保存」「哪份 PDF 是正在用的论文」「冲突时提示什么文案」。
+不直接打开 SQLite、不直接起子进程、不解析 PDF 与代码符号。不定义领域类型（区域、连线、端口），
+只持有视图状态与 \texttt{gpui} 实体。不做事务边界与代次校验。 \\
+\addlinespace
+\textbf{application}\newline 应用逻辑层 &
+用例编排、状态机、事务边界、撤销与重做。「怎么决定」在这一层，界面只是它的一个调用方。 &
+不出现 \texttt{gpui} 类型（\texttt{Window}、\texttt{Context<..>}、\texttt{px(}、\texttt{rgb(}），
+不持有渲染状态，不关心结果摆在哪一栏。不直接写 SQL、不直接开文件句柄，
+持久化经 \texttt{heron-store}，文件读取经 \texttt{heron-exec} 与 \texttt{heron-app::files}。 \\
+\addlinespace
+\textbf{infrastructure}\newline 数据与基础设施层 &
+领域模型、持久化、解析、索引、子进程、IPC、测量。它要么直接和外部世界打交道，
+要么只提供纯类型。 &
+不编排用例，不做产品决策（首屏打开哪份材料、冲突后给用户哪句话，都不是它的事）。
+不知道界面存在：不引用 \texttt{gpui}，不引用应用层的面板状态。不跨多个 crate 组流程，
+组合动作留在 \texttt{heron-app}。 \\
+\bottomrule
+\end{longtable}
+
+判定标准本身可以压成一句话：删掉它，产品还能跑但样子变了，是表现层；
+删掉它，产品会做错事，是应用层；删掉它，产品无法和外部世界发生关系，是基础设施层。
+
+\subsection{判定标准的具体写法}
+
+\texttt{architecture\pb/README.md} 给出的表现层判据是「文件里直接出现 \texttt{gpui} 类型」。
+\texttt{architecture\pb/zones.tsv} 把这条判据写成可执行形式，逐一列出信号：
+\texttt{Window}、\texttt{Context<..>}、\texttt{Entity<..>}、\texttt{div(}、\texttt{px(}、
+\texttt{rgb(}、\texttt{PaintQuad}、\texttt{ShapedLine}、\texttt{ElementInputHandler}、
+\texttt{on\_click}。注释与 \texttt{use} 行不计入统计。
+
+只做用例规则、只做状态迁移、并且不画界面的文件，判应用层；
+只碰持久化、子进程、网络、渲染、测量，或只提供纯类型的文件，判基础设施层。
+
+\texttt{architecture\pb/overrides.tsv} 还固定了几条文件名约定，它们优先于目录规则：
+\texttt{*\pb/view.rs}、\texttt{*\pb/view\pb/}、\texttt{\_ui.rs} 结尾的文件、\texttt{*\pb/widgets.rs}、
+\texttt{*\pb/icons.rs}、\texttt{*\pb/keyboard.rs}、\texttt{*\pb/controls.rs} 一律是表现层；
+只在测试里驱动视图、判断的是绘制结果的 \texttt{tests.rs} 也按表现层计。
+
+判定顺序固定为三级：\texttt{overrides.tsv}（单文件例外）→ \texttt{zones.tsv}（目录职责）→
+\texttt{layers.tsv}（文件现在所在的位置）。\texttt{files.tsv} 的第二列是职责层，
+与 \texttt{layers.tsv} 的位置层不一致的那些条目，就是 \texttt{--classify} 输出的
+「归位差距」，也就是还没搬的清单。
+
+\subsection{heron-gpui 的实测口径}
+
+\texttt{architecture\pb/README.md} 记录了 \texttt{heron-gpui\pb/src\pb/app\pb/} 的实测：
+310 个非测试文件里 290 个直接使用 \texttt{gpui} 类型，剩下 20 个通过 \texttt{use super::*}
+依赖父模块的视图状态类型，属于视图内部的几何与规划碎片，迁出前必须先重构状态归属。
+因此整个目录判表现层，例外由 \texttt{overrides.tsv} 与 \texttt{zones.tsv} 逐条列出。
+
+\subsection{当前测量结果}
+
+在写作本文的检出上（分支 \texttt{migration\pb/rust-gpui}，提交 \texttt{34e51e3e} 加未提交的三层收尾改动）
+运行完整检查，得到的数字是：位置规则 25 条，源码文件 586 个，
+全部已判定；硬违规 7 条，归位差距 0 条，表过期提示 0 条，整体结果「通过」。
+这 7 条与 \texttt{architecture\pb/baseline.tsv} 登记的 6 行一一对应，
+多出的一条是 \texttt{files.rs} 里两处引用同一个模块，而基线按「文件 + 目标模块」去重。
+完整清单与基线机制见第 \ref{sec:layers-check} 节。
+
+\section{crate 地图}
+
+\subsection{层的划分与两张图}
+
+工作区里一共有 12 个 crate（\texttt{Cargo.toml} 的 \texttt{[workspace] members} 恰好 12 项），
+它们与三层的对应关系写在 \texttt{architecture\pb/layers.tsv}：基础设施层是
+\texttt{heron-domain}、\texttt{heron-store}、\texttt{heron-index}、\texttt{heron-pdf}、
+\texttt{heron-markdown}、\texttt{heron-process}、\texttt{heron-exec}、\texttt{heron-network}、
+\texttt{heron-editor}；应用层是 \texttt{heron-app} 与 \texttt{heron-mcp}；
+表现层是 \texttt{heron-gpui}。
+
+值得注意的是层与 crate 并不是一一对应的：\texttt{heron-app} 整体判应用层，
+但它内部的几个直接操作外部资源的适配器（\texttt{files.rs}、\texttt{search.rs}、
+\texttt{settings.rs}、\texttt{writing.rs}、\texttt{latex.rs}、\texttt{code\_memory.rs} 等）
+按文件被 \texttt{layers.tsv} 判为基础设施层。\texttt{heron-mcp} 判应用层，
+理由是它是外部 agent 的入口适配器，但它只依赖基础设施层的 crate。
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\small,
+  band/.style={draw=black!25, fill=black!3, rounded corners=3pt},
+  head/.style={font=\scriptsize\bfseries, text=black!60, anchor=west},
+  body/.style={font=\footnotesize, anchor=west, align=left, text=black!88},
+  down/.style={-{Latex[length=2mm,width=1.4mm]}, draw=black!60, line width=0.5pt},
+  up/.style={-{Latex[length=2mm,width=1.4mm]}, draw=red!70!black, dashed, line width=0.6pt}
+]
+
+\draw[band] (0,0) rectangle (15.2,-1.5);
+\draw[band] (0,-2.1) rectangle (15.2,-3.9);
+\draw[band] (0,-4.5) rectangle (15.2,-6.95);
+
+\node[head] at (0.28,-0.28) {表现层 presentation};
+\node[body] at (0.28,-0.95) {\texttt{heron-gpui}\quad 原生窗口、阅读台与全部交互};
+
+\node[head] at (0.28,-2.38) {应用层 application};
+\node[body] at (0.28,-2.95) {\texttt{heron-app}\quad 项目会话、用例规则、文件读写与冲突检查};
+\node[body] at (0.28,-3.52) {\texttt{heron-mcp}\quad 外部 agent 的入口适配器，只依赖基础设施层};
+
+\node[head] at (0.28,-4.78) {基础设施层 infrastructure};
+\node[body] at (0.28,-5.35) {\texttt{heron-domain}\quad\texttt{heron-store}\quad\texttt{heron-index}\quad\texttt{heron-markdown}\quad\texttt{heron-pdf}};
+\node[body] at (0.28,-5.9) {\texttt{heron-exec}\quad\texttt{heron-process}\quad\texttt{heron-network}\quad\texttt{heron-editor}};
+\node[body] at (0.28,-6.5) {\scriptsize 其中 \texttt{heron-editor} 依赖 \texttt{heron-app}，是全工作区唯一一条上行依赖};
+
+\draw[down] (3.1,-1.5) -- (3.1,-2.1);
+\draw[down] (3.1,-3.9) -- (3.1,-4.5);
+\node[font=\scriptsize, text=black!60, anchor=west] at (3.45,-1.82)
+  {允许：presentation $\rightarrow$ application $\rightarrow$ infrastructure};
+\node[font=\scriptsize, text=red!70!black, anchor=east] at (12.65,-4.22)
+  {禁止逆向（全工作区只有一条例外，已登记基线）};
+\draw[up] (13.0,-4.5) -- (13.0,-3.9);
+\end{tikzpicture}
+\caption{三层职责与依赖方向。基础设施层里每一项都是「与外部世界打交道」或纯类型：
+\texttt{heron-domain} 是纯类型，其余各自包一种外部资源。
+箭头实线是唯一允许的方向，红色虚线是违反该方向的依赖，见第 \ref{sec:layers-check} 节的基线。}
+\label{fig:layers}
+\end{figure}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[font=\footnotesize,
+  src/.style={draw=black!60, fill=black!7, rounded corners=1.5pt, minimum width=3.4cm,
+    minimum height=0.6cm, align=center, line width=0.5pt},
+  tgt/.style={draw=black!40, fill=white, rounded corners=1.5pt, minimum width=2.6cm,
+    minimum height=0.46cm, inner sep=1.5pt, align=center, line width=0.35pt, text=black!88},
+  tgtapp/.style={tgt, fill=blue!7, draw=blue!35!black!55},
+  edge/.style={-{Latex[length=1.3mm,width=1mm]}, draw=black!55, line width=0.35pt},
+  bad/.style={-{Latex[length=1.6mm,width=1.2mm]}, draw=red!70!black, dashed, line width=0.6pt}
+]
+
+% ── 第一根鱼骨：heron-gpui 的 7 条出边 ───────────────────────
+\node[src] (gpui) at (2.4,0) {heron-gpui};
+\node[tgtapp] (g1) at (2.85,-0.95) {heron-app};
+\node[tgtapp] (g2) at (2.85,-1.6)  {heron-mcp};
+\node[tgt]    (g3) at (2.85,-2.25) {heron-domain};
+\node[tgt]    (g4) at (2.85,-2.9)  {heron-markdown};
+\node[tgt]    (g5) at (2.85,-3.55) {heron-store};
+\node[tgt]    (g6) at (2.85,-4.2)  {heron-pdf};
+\node[tgt]    (g7) at (2.85,-4.85) {heron-editor};
+\draw[edge] (gpui.south) -- (2.4,-0.45) -- (1.0,-0.45) -- (1.0,-4.85);
+\foreach \t/\y in {g1/-0.95, g2/-1.6, g3/-2.25, g4/-2.9, g5/-3.55, g6/-4.2, g7/-4.85}
+  { \draw[edge] (1.0,\y) -- (\t.west); }
+
+% ── 第二根鱼骨：heron-app 的 5 条出边 ───────────────────────
+\node[src] (app) at (7.7,0) {heron-app};
+\node[tgt] (a1) at (8.15,-0.95) {heron-domain};
+\node[tgt] (a2) at (8.15,-1.6)  {heron-store};
+\node[tgt] (a3) at (8.15,-2.25) {heron-index};
+\node[tgt] (a4) at (8.15,-2.9)  {heron-exec};
+\node[tgt] (a5) at (8.15,-3.55) {heron-process};
+\draw[edge] (app.south) -- (7.7,-0.45) -- (6.3,-0.45) -- (6.3,-3.55);
+\foreach \t/\y in {a1/-0.95, a2/-1.6, a3/-2.25, a4/-2.9, a5/-3.55}
+  { \draw[edge] (6.3,\y) -- (\t.west); }
+
+% ── 第三根鱼骨：heron-mcp 的 4 条出边 ───────────────────────
+\node[src] (mcp) at (12.8,0) {heron-mcp};
+\node[tgt] (m1) at (13.25,-0.95) {heron-domain};
+\node[tgt] (m2) at (13.25,-1.6)  {heron-store};
+\node[tgt] (m3) at (13.25,-2.25) {heron-pdf};
+\node[tgt] (m4) at (13.25,-2.9)  {heron-exec};
+\draw[edge] (mcp.south) -- (12.8,-0.45) -- (11.4,-0.45) -- (11.4,-2.9);
+\foreach \t/\y in {m1/-0.95, m2/-1.6, m3/-2.25, m4/-2.9}
+  { \draw[edge] (11.4,\y) -- (\t.west); }
+
+% ── 唯一一条上行依赖 ───────────────────────────────────────
+\node[tgt, draw=red!70!black, fill=red!4] (ed) at (6.6,-5.55) {heron-editor};
+\node[tgtapp, draw=red!70!black, fill=red!4] (ap) at (9.9,-5.55) {heron-app};
+\draw[bad] (ed) -- (ap);
+\node[font=\scriptsize, text=red!70!black, anchor=north west] at (6.0,-5.95)
+  {基础设施层 $\rightarrow$ 应用层：全工作区唯一一条上行依赖};
+
+% ── 注释 ──────────────────────────────────────────────────
+\node[font=\scriptsize, text=black!60, anchor=north west, text width=13.2cm, align=left] at (1.0,-6.5)
+  {蓝底为应用层 crate；\texttt{heron-domain}、\texttt{heron-pdf}、\texttt{heron-exec}、\texttt{heron-process}、\texttt{heron-network}
+   在 \texttt{Cargo.toml} 里没有任何 heron 内部依赖};
+\node[font=\scriptsize, text=black!60, anchor=north west, text width=13.2cm, align=left] at (1.0,-7.0)
+  {另有 \texttt{heron-index} $\rightarrow$ \texttt{heron-domain}、\texttt{heron-store} $\rightarrow$ \texttt{heron-domain}、
+   \texttt{heron-markdown} $\rightarrow$ \texttt{heron-domain} 三条，共 20 条边};
+\end{tikzpicture}
+\caption{按消费者展开的内部依赖：三根鱼骨分别是 \texttt{heron-gpui}（7 条出边）、
+\texttt{heron-app}（5 条）与 \texttt{heron-mcp}（4 条）。
+\texttt{heron-gpui} 虽然只经由 \texttt{heron-app} 实现大部分行为，但它另有五条绕过应用层、
+直接指向基础设施层的向下依赖，这些依赖不构成违规。}
+\label{fig:crates}
+\end{figure}
+
+\subsection{12 个 crate 与内部依赖}
+
+下表是依据 \texttt{crates\pb/*\pb/Cargo.toml} 逐个读出的内部依赖，与第 \ref{fig:crates} 图一致。
+
+\begin{longtable}{@{}L{0.20\textwidth}L{0.15\textwidth}L{0.20\textwidth}L{0.29\textwidth}@{}}
+\toprule
+crate & 层（layers.tsv） & 分区名 & 内部依赖 \\
+\midrule
+\endhead
+\texttt{heron-domain} & infrastructure & \texttt{domain-model} & 无 \\
+\texttt{heron-exec} & infrastructure & \texttt{file-io} & 无 \\
+\texttt{heron-process} & infrastructure & \texttt{process} & 无 \\
+\texttt{heron-pdf} & infrastructure & \texttt{pdf-decode} & 无 \\
+\texttt{heron-network} & infrastructure & \texttt{sidecar-client} & 无 \\
+\texttt{heron-index} & infrastructure & \texttt{code-index} & \texttt{heron-domain} \\
+\texttt{heron-markdown} & infrastructure & \texttt{markdown-parse} & \texttt{heron-domain} \\
+\texttt{heron-store} & infrastructure & \texttt{persistence} & \texttt{heron-domain} \\
+\texttt{heron-editor} & infrastructure & \texttt{text-model} & \texttt{heron-app}（违反方向，见基线） \\
+\texttt{heron-app} & application & \texttt{use-cases} & \texttt{heron-domain}, \texttt{heron-exec},
+\texttt{heron-index}, \texttt{heron-process}, \texttt{heron-store}；不含
+\texttt{heron-editor} 与 \texttt{heron-mcp} \\
+\texttt{heron-mcp} & application & \texttt{inbound-adapter} & \texttt{heron-exec},
+\texttt{heron-domain}, \texttt{heron-pdf}, \texttt{heron-store}；不含 \texttt{heron-app} \\
+\texttt{heron-gpui} & presentation & \texttt{gpui-shell} & \texttt{heron-app}, \texttt{heron-domain},
+\texttt{heron-editor}, \texttt{heron-markdown}, \texttt{heron-mcp}, \texttt{heron-pdf},
+\texttt{heron-store} \\
+\bottomrule
+\end{longtable}
+
+\subsection{依赖清单}
+
+\begin{longtable}{@{}L{0.16\textwidth}L{0.48\textwidth}L{0.26\textwidth}@{}}
+\toprule
+依赖方 & 被依赖 & 依据位置 \\
+\midrule
+\endhead
+\texttt{heron-gpui} & \texttt{heron-app}, \texttt{heron-domain}, \texttt{heron-editor},
+\texttt{heron-markdown}, \texttt{heron-mcp}, \texttt{heron-pdf}, \texttt{heron-store} &
+\texttt{crates\pb/heron-gpui\pb/Cargo.toml} \\
+\texttt{heron-app} & \texttt{heron-domain}, \texttt{heron-exec}, \texttt{heron-index},
+\texttt{heron-process}, \texttt{heron-store} & \texttt{crates\pb/heron-app\pb/Cargo.toml} \\
+\texttt{heron-mcp} & \texttt{heron-exec}, \texttt{heron-domain}, \texttt{heron-pdf},
+\texttt{heron-store} & \texttt{crates\pb/heron-mcp\pb/Cargo.toml} \\
+\texttt{heron-editor} & \texttt{heron-app} & \texttt{crates\pb/heron-editor\pb/Cargo.toml} \\
+\texttt{heron-store} & \texttt{heron-domain} & \texttt{crates\pb/heron-store\pb/Cargo.toml} \\
+\texttt{heron-index} & \texttt{heron-domain} & \texttt{crates\pb/heron-index\pb/Cargo.toml} \\
+\texttt{heron-markdown} & \texttt{heron-domain} & \texttt{crates\pb/heron-markdown\pb/Cargo.toml} \\
+\bottomrule
+\end{longtable}
+
+上表 7 行展开成 crate 对 crate 的边一共 20 条：
+\texttt{heron-gpui} 指向 \texttt{heron-app}、\texttt{heron-domain}、\texttt{heron-editor}、
+\texttt{heron-markdown}、\texttt{heron-mcp}、\texttt{heron-pdf}、\texttt{heron-store}（7 条）；
+\texttt{heron-app} 指向 \texttt{heron-domain}、\texttt{heron-exec}、\texttt{heron-index}、
+\texttt{heron-process}、\texttt{heron-store}（5 条）；
+\texttt{heron-mcp} 指向 \texttt{heron-exec}、\texttt{heron-domain}、\texttt{heron-pdf}、
+\texttt{heron-store}（4 条）；
+\texttt{heron-editor} 指向 \texttt{heron-app}（1 条）；
+\texttt{heron-store}、\texttt{heron-index}、\texttt{heron-markdown} 各指
+\texttt{heron-domain}（3 条）。
+
+只有前 12 条符合「只允许向下」。第 13 条 \texttt{heron-editor → heron-app} 是反向，
+已被 \texttt{architecture\pb/baseline.tsv} 第一行登记为
+「crate 依赖上行：heron-editor（infrastructure 层）依赖 heron-app（application 层）」。
+\texttt{heron-gpui} 对 \texttt{heron-domain}、\texttt{heron-editor}、\texttt{heron-markdown}、
+\texttt{heron-pdf}、\texttt{heron-store} 的 5 条直连是跨越应用层的短路，
+在层规则里不算违规（方向仍然向下），但意味着表现层能绕过应用层直接碰到基础设施。
+
+\subsection{与任务描述的偏差}
+
+任务描述里写「13 个 crate」，实际是 12 个：\texttt{Cargo.toml} 的
+\texttt{[workspace] members} 列出 12 个路径，\texttt{crates\pb/} 下第 13 个目录
+\texttt{crates\pb/test\_support\pb/} 没有 \texttt{Cargo.toml}，也不是 crate。
+它只有 \texttt{channel.rs} 与 \texttt{temp\_dir.rs} 两个测试夹具模块，
+被各个 crate 的测试用 \texttt{\#[path = "..\pb/..\pb/test\_support\pb/..."]} 直接引入
+（例如 \texttt{crates\pb/heron-mcp\pb/tests\pb/desktop\_channel.rs} 与
+\texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/tests.rs}）。\texttt{architecture\pb/layers.tsv} 把它登记为
+基础设施层的 \texttt{test-support} 分区。
+
+\section{数据流}
+
+\subsection{打开项目：从启动参数到首屏}
+
+启动路径分三段，每段的责任边界都很清楚。
+
+\begin{enumerate}
+\item \textbf{进程入口}：\texttt{crates\pb/heron-gpui\pb/src\pb/main.rs} 第 9 行
+\texttt{use app::\{initial\_project, HeronApp\}}，第 44 行调用
+\texttt{initial\_project(\&data\_dir)} 得到可选项目根，第 74 行把它交给
+\texttt{HeronApp::new}。\texttt{crates\pb/heron-gpui\pb/src\pb/app.rs} 第 22 行把
+\texttt{heron\_app::startup::initial\_project} 原样再导出，界面侧不自己写挑选规则。
+\item \textbf{挑选规则}：\texttt{crates\pb/heron-app\pb/src\pb/startup.rs} 的
+\texttt{pub fn initial\_project(data\_dir: \&Path) -> Option<PathBuf>}（第 73 行）按三段优先级选项目：
+命令行里第一个不以 \texttt{-} 开头的参数、环境变量 \texttt{HERON\_PROJECT}、
+最后才是 \texttt{Database::open(data\_dir.join("heron.db"))} 的
+\texttt{recent\_projects(10)} 里第一个仍然存在的目录。
+最近项目列表可能有过期条目，所以它只认 \texttt{path.is\_dir()} 为真的那一项。
+同一文件里还有 \texttt{paper\_pdf}（第 15 行）与 \texttt{theory\_markdown}（第 44 行）：
+论文优先取 \texttt{papers\pb/} 下已经有区域的那一份，其次按文件名排序取第一份；
+理论文稿取 \texttt{theory\pb/} 下第一份 Markdown。
+\item \textbf{建会话}：\texttt{crates\pb/heron-app\pb/src\pb/session.rs} 的
+\texttt{pub fn open\_project(root: \&Path\pb, data\_dir: \&Path) -> Result<ProjectSession\pb, AppError>}
+（第 93 行）依次做：\texttt{fs::canonicalize} 并确认是目录 → \texttt{ProjectLock::acquire}
+取项目根的写锁 → \texttt{Database::open(data\_dir.join("heron.db"))} →
+\texttt{database.ensure\_project} → 首次打开时 \texttt{import\_links\_yaml} 导入
+\texttt{theory\pb/links.yaml} → \texttt{database.load\_registry} 读注册表 →
+再读 \texttt{load\_margin\_positions}、\texttt{load\_stickies}、\texttt{load\_annotations}、
+\texttt{reading\_preferences}、\texttt{reading\_pairs}、\texttt{wire\_layouts} →
+用 \texttt{NEXT\_GENERATION.fetch\_add} 分配本次会话代次。
+返回的 \texttt{ProjectSession} 持有 \texttt{root}、\texttt{database}、\texttt{state}、
+\texttt{registry}、\texttt{warnings}、\texttt{skipped\_records} 与这把锁。
+\item \textbf{装进界面}：\texttt{crates\pb/heron-gpui\pb/src\pb/app.rs} 第 878 行
+\texttt{let next\_session = match open\_project(\&root\pb, \&self.data\_dir)};
+其中 \texttt{open\_project} 由第 18 行从 \texttt{heron\_app} 引入。
+失败走 \texttt{AppError} 文案，成功则由 \texttt{app.rs} 第 8167 行与第 8171 行分别调用
+\texttt{heron\_app::startup::paper\_pdf} 与 \texttt{theory\_markdown} 决定首屏放哪份材料。
+\end{enumerate}
+
+这条链上每一段都能单独测试：挑选规则在 \texttt{heron-app}，会话建立在 \texttt{heron-app}，
+界面只做「放上去」和「报错文案」。
+
+\subsection{PDF 打开与渲染}
+
+PDF 是唯一一条必须先把路径合法性钉死再交给解码器的链路。
+
+\begin{enumerate}
+\item \textbf{路径校验}：\texttt{crates\pb/heron-app\pb/src\pb/startup.rs} 的
+\texttt{pub fn resolve\_project\_path(session: Option<\&ProjectSession>\pb, path: \&str) -> Result<PathBuf\pb, String>}
+（第 57 行）先 \texttt{std::fs::canonicalize(session.root().join(path))}，
+再要求 \texttt{full\_path.starts\_with(session.root())} 且 \texttt{is\_file()}，
+否则返回「PDF 路径不在当前项目内」。用 \texttt{canonicalize} 之后的路径比较，
+是为了让 \texttt{..} 与符号链接都失效。
+\item \textbf{界面调用}：\texttt{crates\pb/heron-gpui\pb/src\pb/app.rs} 第 15 行引入
+\texttt{heron\_app::startup::resolve\_project\_path}，第 1398 行在 \texttt{fn open\_pdf}
+里调用它；校验失败直接写 \texttt{document.error} 与 \texttt{Status}，不进后台任务。
+\item \textbf{解码与渲染}：校验通过后进 \texttt{cx.background\_executor().spawn}，
+第 1414 行 \texttt{PdfDocument::open(full\_path)}，同一步里算
+\texttt{heron\_store::sha256\_hex(document.source\_bytes())} 作为文档摘要，
+并抽章节。\texttt{heron-pdf} 侧的入口是 \texttt{crates\pb/heron-pdf\pb/src\pb/lib.rs} 的
+\texttt{PdfDocument::open\_with\_limit}（第 82 行）与 \texttt{render\_page}（第 155 行），
+产物是 \texttt{RenderedPage}（第 49 行），字段含 \texttt{width}、\texttt{height}、\texttt{rgba}。
+\item \textbf{RGBA 转 RenderImage}：\texttt{crates\pb/heron-gpui\pb/src\pb/app.rs} 第 8154 行
+\texttt{fn rendered\_page\_image(rendered: RenderedPage) -> Result<Arc<RenderImage>\pb, String>}
+先 \texttt{image::RgbaImage::from\_raw} 校验长度，再对每个像素
+\texttt{pixel.swap(0\pb, 2)} 把 BGRA 换成 RGBA，最后
+\texttt{RenderImage::new([image::Frame::new(buffer)])}。
+这就是「渲染结果只在这一处跨进 GPUI 类型」的边界。
+\item \textbf{装进视图与缓存}：\texttt{crates\pb/heron-gpui\pb/src\pb/app.rs} 第 1354 行
+\texttt{fn install\_pdf} 建 \texttt{PdfViewerState::new(document)}、恢复滚动位置、
+夹住页码；\texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/pdf\pb/cache.rs} 第 38 行
+\texttt{fn insert\_page(\&mut self\pb, page: usize\pb, image: Arc<RenderImage>\pb, cx: \&mut gpui::App)}
+按 LRU 与像素总量淘汰旧页，淘汰时调 \texttt{cx.drop\_image} 释放 GPU 侧资源。
+\end{enumerate}
+
+\subsection{编辑与保存：两条互不混用的写入路径}
+
+Heron 有两种「保存」，它们的冲突检查方式不同，不能混为一谈。
+
+\begin{enumerate}
+\item \textbf{文本文件}：由 \texttt{crates\pb/heron-editor\pb/src\pb/document.rs} 负责。
+文档对象在加载时把内容哈希存进 \texttt{original\_hash}（第 59 行），
+每次编辑递增 \texttt{revision}（第 65 行）。
+\texttt{pub fn save(\&mut self) -> Result<String\pb, EditorError>}（第 498 行）在写盘前重新读一遍磁盘内容，
+第 527 行 \texttt{let actual = hash\_bytes(\&current)}，与 \texttt{original\_hash} 不一致就返回冲突错误，
+写成功后再把新哈希写回 \texttt{original\_hash}（第 560 行）。
+也就是说文本文件的冲突检查是 \textbf{内容哈希}，不是时间戳。
+\texttt{crates\pb/heron-editor\pb/src\pb/document.rs} 的 \texttt{replaced\_lines\_since(revision)}（第 173 行）
+用来回答「上一个 revision 之后编辑器自己替换了哪一段」。
+
+\item \textbf{注册表记录}（区域、连线、注记、页边注、阅读位置）：走应用层用例，
+落 \texttt{heron-store} 的 SQLite。冲突检查是 \textbf{版本号}。
+\texttt{crates\pb/heron-app\pb/src\pb/session\pb/registry\_write.rs} 第 14 行
+\texttt{RegistryWrite::new(session)} 在提交前抓一份快照：\texttt{revision: session.state.registry\_revision}、
+\texttt{generation: session.generation}、\texttt{lock: Arc<ProjectLock>} 与一个弱化的会话句柄。
+第 29 行 \texttt{check\_live} 拒绝项目已关闭的提交，第 36 行 \texttt{check\_receipt}
+先 \texttt{session.accept\_generation(self.generation)}，再比对 \texttt{Arc::ptr\_eq} 的锁与
+\texttt{registry\_revision}，任一处变化就返回「修改已保存，项目已变化，请重新载入核对」。
+\texttt{heron-store} 侧的最终判定在 \texttt{crates\pb/heron-store\pb/src\pb/workspace.rs} 第 670 行
+\texttt{fn check\_revision(state: \&ProjectState\pb, expected: u64)}：
+\texttt{state.registry\_revision != expected} 就返回 \texttt{WorkspaceError::StaleRevision\{expected, actual\}}。
+写入本身在 \texttt{crates\pb/heron-store\pb/src\pb/db.rs} 第 51 行的 \texttt{BEGIN IMMEDIATE} 里成事务，
+第 126 行设 \texttt{PRAGMA journal\_mode=WAL}，第 181 行 \texttt{busy\_timeout} 5 秒，
+写入成功时把 \texttt{registry\_revision + 1}（\texttt{workspace.rs} 第 1251 行）。
+\end{enumerate}
+
+两条路径的分工是结构性的：文本文件的内容归项目目录，注册表的记录归 SQLite；
+前者用哈希防覆盖，后者用 revision 防乱序。
+
+\subsection{MCP 问 AI：界面、连接线程与外部进程}
+
+这条链路跨三个进程边界：GPUI 界面、进程内的 MCP 连接线程、以及外部的 stdio 客户端。
+
+\begin{enumerate}
+\item \textbf{协议层不写文案}：\texttt{crates\pb/heron-mcp\pb/src\pb/desktop\_worker.rs} 第 17 行
+\texttt{pub type ErrorMessage = fn(\&str) -> String}；模块头注释写明「界面文案通过
+\texttt{ErrorMessage} 注入，免得把中文提示语固化在协议层」。
+\texttt{spawn(channel: DesktopChannel\pb, runtime: u64\pb, describe: ErrorMessage) -> Result<McpWorker\pb, String>}
+（第 224 行）起一条名为 \texttt{heron-mcp-desktop} 的线程跑 \texttt{worker\_loop}。
+\item \textbf{两个方向的枚举}：\texttt{pub enum McpCommand}（第 19 行）是界面发出的指令，
+含 \texttt{Dispatch(Box<SelectionTask>\pb, Option<DesktopMaterial>)}、\texttt{CancelTask(String)}、
+\texttt{Share\{request\_id, rows, message\}}、\texttt{Decline\{request\_id\}}、\texttt{Disconnect}、
+\texttt{Shutdown}；\texttt{pub enum McpEvent}（第 35 行）是线程回报的事件，
+含 \texttt{Task\{runtime, job\}}、\texttt{Snapshot\{runtime, snapshot\}}、
+\texttt{Sent\{runtime, request\_id, message\}}、\texttt{OperationError\{runtime, message\}}、
+\texttt{Disconnected\{runtime, message\}}、\texttt{Failed\{runtime, message\}}。
+每个事件都带 \texttt{runtime}，用来丢弃上一轮连接的迟到回执。
+\item \textbf{界面侧接线}：\texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/mcp.rs} 第 18 行引入
+\texttt{heron\_mcp::desktop\_worker::\{spawn as spawn\_mcp\_worker, McpCommand, McpEvent, McpWorker\}}，
+第 243 行 \texttt{fn mcp\_error\_message(error: \&str) -> String} 就是注入的那个文案函数，
+第 1242 行 \texttt{spawn\_mcp\_worker(channel\pb, runtime\pb, mcp\_error\_message)} 拿到
+\texttt{McpWorker}；\texttt{McpUiState} 里第 115 行 \texttt{worker: Option<McpWorker>} 与
+\texttt{runtime\_token: u64} 一起决定这一轮连接是否还有效。
+\item \textbf{事件消费}：\texttt{mcp.rs} 第 1300 行
+\texttt{fn mcp\_handle\_event(\&mut self\pb, event: McpEvent\pb, cx: \&mut Context<Self>) -> bool}
+按变体逐个处理，返回 \texttt{false} 表示连接已死、停止消费。
+上层用 \texttt{cx.spawn} 循环 \texttt{update}，每次先比对 \texttt{app.mcp\_generation} 与
+\texttt{app.mcp\_ui.runtime\_token}，不一致就整批丢弃。
+\item \textbf{外部客户端是独立进程}：\texttt{crates\pb/heron-mcp\pb/Cargo.toml} 第 6 行
+声明 \texttt{[[bin]] name = "heron-mcp"\pb, path = "src\pb/main.rs"}；
+\texttt{crates\pb/heron-mcp\pb/src\pb/main.rs} 第 28 行起用
+\texttt{BufReader::new(stdin.lock())} 逐行 \texttt{read\_input\_line}，
+交给 \texttt{heron\_mcp::rpc::handle\_line}，再由 \texttt{write\_response} 写回 stdout，
+单行上限 1 MiB。桌面侧则通过 \texttt{DesktopChannel} 与它配对：
+\texttt{mcp.rs} 第 1596 行在后台 \texttt{DesktopChannel::connect(\&root\pb, \&receipt)}，
+配对材质（peer、fingerprint、session、project）来自 \texttt{crates\pb/heron-mcp\pb/src\pb/desktop.rs}。
+\end{enumerate}
+
+\section{目录结构}
+
+\subsection{crates/heron-app/src 的模块清单}
+
+\texttt{crates\pb/heron-app\pb/src\pb/lib.rs} 声明了 16 个模块，按依赖关系排列：
+\texttt{algorithms}、\texttt{code\_memory}、\texttt{code\_symbols}、
+\texttt{files}、\texttt{inspector}、\texttt{latex}、\texttt{project\_lock}、
+\texttt{research\_archive}、\texttt{search}、\texttt{search\_symbols}、\texttt{session}、
+\texttt{settings}、\texttt{snapshots}、\texttt{startup}、\texttt{text}、\texttt{writing}。
+其中 \texttt{files} 与 \texttt{session} 是目录，其余是单文件。
+
+\texttt{crates\pb/heron-app\pb/src\pb/session\pb/} 下面按主题再分：
+\texttt{annotations}、\texttt{associations.rs}、\texttt{blocks}、\texttt{history.rs}、
+\texttt{margin.rs}、\texttt{pdf\_area}、\texttt{preferences.rs}、\texttt{reading\_position}、
+\texttt{region\_link.rs}、\texttt{registry\_write.rs}、\texttt{research\_copy.rs}、
+\texttt{research\_copy}、\texttt{source\_drafts}、\texttt{stickies}、\texttt{tests}。
+
+按层的口径，这 16 个模块不是同一层：\texttt{startup}、\texttt{session}、\texttt{snapshots}、
+\texttt{algorithms}（项目扫描）、\texttt{inspector}、\texttt{text} 属于应用层规则，
+而 \texttt{files}、\texttt{search}、\texttt{search\_symbols}、\texttt{code\_symbols}、
+\texttt{code\_memory}、\texttt{latex}、\texttt{settings}、\texttt{writing}
+按文件被判为基础设施层适配器——分层落在文件级，不落在 crate 级。
+
+\subsection{crates/heron-gpui/src/app 的子目录清单}
+
+\texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/} 下有 16 个子目录：
+\texttt{algorithms}、\texttt{canvas\_input}、\texttt{design}、\texttt{editor}、
+\texttt{explorer}、\texttt{mcp}、\texttt{pdf}、\texttt{reading\_pair}、
+\texttt{reading\_progress}、\texttt{shell}、\texttt{sidebar}、\texttt{snapshots}、
+\texttt{tests}、\texttt{tex}、\texttt{tool\_skins}、\texttt{writing}。
+
+同一层的单文件有 20 个：\texttt{algorithms.rs}、\texttt{canvas.rs}、
+\texttt{canvas\_input.rs}、\texttt{canvas\_ui.rs}、\texttt{chrome.rs}、
+\texttt{code\_outline.rs}、\texttt{inspector\_edit.rs}、\texttt{mcp.rs}、
+\texttt{mcp\_selection.rs}、\texttt{navigation.rs}、\texttt{settings\_page.rs}、
+\texttt{shell.rs}、\texttt{snapshot\_tests.rs}、\texttt{snapshots.rs}、\texttt{tests.rs}、
+\texttt{tool\_motion.rs}、\texttt{tool\_skins.rs}、\texttt{widgets.rs}、
+\texttt{window\_close.rs}、\texttt{writing.rs}。
+
+目录与同名文件并存的写法（\texttt{mcp\pb/} 与 \texttt{mcp.rs}、\texttt{shell\pb/} 与
+\texttt{shell.rs}、\texttt{snapshots\pb/} 与 \texttt{snapshots.rs}）不是重复实现：
+同名 \texttt{.rs} 是模块根，负责声明子模块与共享类型，具体面板逻辑在目录里。
+分层上两者都判表现层，\texttt{overrides.tsv} 把 5 个混合文件的模块根单独标为应用层职责。
+
+\subsection{architecture 目录：四张表与一份基线}
+
+\begin{longtable}{@{}L{0.16\textwidth}L{0.44\textwidth}L{0.29\textwidth}@{}}
+\toprule
+文件 & 回答的问题 & 维护方式 \\
+\midrule
+\endhead
+\texttt{layers.tsv} & 文件\textbf{现在位于}哪个层，按路径最长前缀匹配；当前 25 条位置规则 &
+搬动文件时同步改，改完它即目标布局 \\
+\texttt{zones.tsv} & 某个\textbf{目录}的代码\textbf{实际在做}哪一层的事 &
+新增目录时补，职责变化时改 \\
+\texttt{overrides.tsv} & 某个\textbf{文件}是所在目录的例外，含 \texttt{*\pb/view.rs} 这类后缀规则 &
+出现例外时补 \\
+\texttt{files.tsv} & 每个文件最终判成哪一层、依据是什么（\texttt{zone} 还是 \texttt{override}） &
+生成物，由 \texttt{--classify} 写出，勿手改；当前 586 条判定 \\
+\texttt{baseline.tsv} & 已经存在的违规清单，CI 只拦新增 &
+由 \texttt{--baseline-write} 生成，修好一条删一行 \\
+\bottomrule
+\end{longtable}
+
+这五份文件的关系是单向的：\texttt{layers\pb/zones\pb/overrides} 是输入，
+\texttt{files.tsv} 是判定结果，\texttt{baseline.tsv} 是「已知且暂不阻塞」的白名单。
+四张表加一份基线之外，没有第二处描述三层的文档需要同步。
+
+\section{旧实现到新位置的对照}
+
+下表每一行都对应一次已经发生的搬迁：左列是旧实现所在的位置或职责，
+右列是它现在唯一的位置。搬迁的判据不是「文件变小了」，而是同一规则只剩一处实现。
+
+\begin{longtable}{@{}L{0.28\textwidth}L{0.40\textwidth}L{0.22\textwidth}@{}}
+\toprule
+旧实现 & 现在的位置 & 依据 \\
+\midrule
+\endhead
+Vue 3 + TypeScript + Vite 前端与 Tauri 2 外壳、命令层 &
+Rust + GPUI 桌面端；legacy 基线已于 2026-12-25 删除 &
+\texttt{docs\pb/architecture.md} \\
+属性检查器的编辑状态与字段规则（标签 200 字节、摘要 2000 字节、注记 4096 字节，
+区域类型与连线角色的选择集） &
+\texttt{heron\_app::inspector}：\texttt{MAX\_LABEL\_BYTES}、\texttt{MAX\_SUMMARY\_BYTES}、
+\texttt{MAX\_NOTE\_BYTES}、\texttt{REGION\_KINDS}、\texttt{ROLES}、\texttt{InspectorEdit} &
+\texttt{crates\pb/heron-app\pb/src\pb/inspector.rs} \\
+MCP 连接线程（原来混在面板里） &
+\texttt{heron-mcp\pb/src\pb/desktop\_worker.rs} 的 \texttt{McpWorker}、\texttt{McpCommand}、
+\texttt{McpEvent}、\texttt{spawn} &
+\texttt{crates\pb/heron-mcp\pb/src\pb/desktop\_worker.rs} \\
+快照并排差异算法（逐行 diff 与「差异是否被截断」的标记） &
+\texttt{heron\_app::snapshots} 的 \texttt{diff\_rows} 与 \texttt{SnapshotDiffRow} &
+\texttt{crates\pb/heron-app\pb/src\pb/snapshots.rs} \\
+三处重复的文本清洗与边界钳位 &
+\texttt{heron\_app::inspector} 的 \texttt{sanitize\_single\_line}、
+\texttt{sanitize\_limited}、\texttt{clamp\_char\_boundary}、\texttt{truncate\_utf8\_bytes}；
+界面侧一律 \texttt{use heron\_app::inspector::...} 别名引入 &
+\texttt{crates\pb/heron-app\pb/src\pb/inspector.rs} \\
+摘要截断（补省略号）与路径归一（分隔符与 ASCII 大小写） &
+\texttt{heron\_app::text} 的 \texttt{truncate\_chars} 与 \texttt{normalize\_path}；
+\texttt{app.rs} 第 16 行以 \texttt{truncate\_chars as truncate\_text} 引入 &
+\texttt{crates\pb/heron-app\pb/src\pb/text.rs} \\
+首屏挑选论文、理论文稿、最近项目 &
+\texttt{heron\_app::startup} 的 \texttt{paper\_pdf}、\texttt{theory\_markdown}、
+\texttt{initial\_project} &
+\texttt{crates\pb/heron-app\pb/src\pb/startup.rs} \\
+每个面板各自复制一份的单行布局 \texttt{Style} &
+\texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/design\pb/layout.rs} 的 \texttt{single\_line\_row}：
+一份 \texttt{Style::default()}，宽度 \texttt{relative(1.)}，高度
+{\small\texttt{window.line\_height().max(min\_height)}} &
+\texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/design\pb/layout.rs} \\
+\texttt{accept\_generation} 的两个版本（自由函数版与方法版） &
+\texttt{heron\_domain::failure} 的 \texttt{pub fn accept\_generation(held\pb, current)} 承担唯一判定，
+\texttt{session}、\texttt{snapshots}、\texttt{writing} 三处的同名方法只是把自己的生成代次传进去 &
+\texttt{crates\pb/heron-domain\pb/src\pb/failure.rs}、\texttt{crates\pb/heron-app\pb/src\pb/session.rs} \\
+\bottomrule
+\end{longtable}
+
+两处需要说明。其一，\texttt{truncate\_chars} 的省略号也是约定的一部分：
+截断后的摘要必须让用户看出这是截断过的，所以这条规则不能留在各面板里各写一份。
+其二，\texttt{normalize\_path} 只在比较时使用，注释里明确写了「不要拿去打开文件——
+磁盘上的大小写和分隔符必须保持原样」，这是把「规则」和「落地」分开的例子。
+
+\section{边界规则与执行方式}
+\label{sec:layers-check}
+
+\subsection{怎么跑}
+
+检查器是独立 crate \texttt{tools\pb/layers-check}（只有 \texttt{src\pb/main.rs}，零第三方依赖），
+不参与主 workspace 构建，\texttt{cargo test --workspace} 不会因为它变慢。
+
+\begin{Verbatim}[fontsize=\footnotesize, frame=leftline, xleftmargin=1em]
+# 全量检查：覆盖情况、上行依赖、crate 依赖方向、归位差距
+cargo run --quiet --manifest-path tools/layers-check/Cargo.toml
+
+# 重新生成 files.tsv（改了 zones/overrides/layers 之后）
+cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --classify
+
+# 只拦基线之外的新违规（CI 使用）
+cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --baseline
+
+# 用当前违规重写基线（迁移中途定期收窄）
+cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --baseline-write
+
+# 自检：在临时目录造一棵反向依赖的小树，确认检查器真的会报
+cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --selftest
+
+# 迁移完成后：连归位差距也算失败
+cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
+\end{Verbatim}
+
+这些开关都在 \texttt{tools\pb/layers-check\pb/src\pb/main.rs} 里实现：\texttt{--classify}、
+\texttt{--strict}、\texttt{--baseline}、\texttt{--baseline-write}、\texttt{--selftest}
+在参数解析处逐一分支，\texttt{--root} 与 \texttt{--limit} 是附加的可选项。
+
+\subsection{三类问题}
+
+\begin{longtable}{@{}L{0.19\textwidth}L{0.43\textwidth}L{0.26\textwidth}@{}}
+\toprule
+类别 & 判据 & 后果 \\
+\midrule
+\endhead
+硬违规 & 上行依赖（低层引用高层）、crate 依赖方向反了、位置规则没覆盖某个源码文件 &
+CI 失败 \\
+归位差距 & 职责层与位置层不一致，即文件该搬还没搬 &
+迁移期间只报告，\texttt{--strict} 时算失败 \\
+提示 & \texttt{zones.tsv} / \texttt{overrides.tsv} 里有条目但找不到对应文件，表过期了 &
+只提示 \\
+\bottomrule
+\end{longtable}
+
+在写作本文的检出上跑全量检查的实际结果：位置规则 25 条，源码文件 586 个全部已判定；
+硬违规 7 条，归位差距 0 条，提示 0 条，最终「通过」。7 条硬违规的构成是：
+\texttt{heron-app\pb/src\pb/files.rs} 2 处（第 8、39 行）、
+\texttt{files\pb/directory\pb/editor.rs} 与 \texttt{files\pb/directory\pb/entries.rs} 各 1 处，
+共 4 处引用 \texttt{snapshots}；\texttt{writing.rs} 2 处（第 10、11 行）分别引用
+\texttt{session} 与 \texttt{snapshots}；再加 \texttt{heron-editor} 依赖
+\texttt{heron-app} 这一条 crate 级反向依赖。
+
+\subsection{基线机制}
+
+\texttt{architecture\pb/baseline.tsv} 是白名单，不是豁免书。它由 \texttt{--baseline-write}
+生成，头部三行注释写明用法：每修好一条就删掉对应行，基线清空后 CI 改用
+\texttt{--strict} 全量拦截；行号已剔除，行位移不会让基线失效。当前登记 6 条，
+现跑报告 7 条，差异只在一处：\texttt{files.rs} 里两处引用 \texttt{snapshots}，
+基线按「文件 + 目标模块」去重只占一行。
+
+基线的作用范围很窄——它只决定「哪些已存在的违规不阻塞 CI」，
+不改变违规的性质，也不允许新增同类违规。
+
+\subsection{CI 里的接入方式}
+
+\texttt{.github\pb/workflows\pb/ci.yml} 的 \texttt{check} job（\texttt{windows-latest}，
+60 分钟超时）在 \texttt{cargo fmt} 与 \texttt{cargo clippy} 之后、\texttt{cargo test} 之前
+插入一步，两步都跑：先自检检查器自身可用，再用基线圈出新增违规。
+
+\begin{Verbatim}[fontsize=\footnotesize, frame=leftline, xleftmargin=1em]
+      - run: cargo fmt --all -- --check
+
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: 三层边界检查
+        run: |
+          cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --selftest
+          cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --baseline
+
+      - run: cargo test --workspace
+\end{Verbatim}
+
+\texttt{linux} job 只跑 \texttt{cargo fmt}、\texttt{cargo test --workspace} 与
+\texttt{cargo clippy}，不重复跑边界检查——同一份表在 Windows job 上已经拦过。
+
+\section{已知遗留}
+
+本节写的都是「当前不能一次改完」的原因，不是待办清单。
+每条遗留都有一个具体的技术约束，去掉约束才能动。
+
+\subsection{共享错误类型：从 heron-app 搬到 heron-domain}
+
+旧形态写在 \texttt{crates\pb/heron-app\pb/src\pb/error.rs}：第 3 行
+\texttt{use heron\_store::WorkspaceError}，\texttt{pub enum AppError} 里带
+\texttt{Workspace(WorkspaceError)} 变体，另有 \texttt{From<WorkspaceError> for AppError}
+让 \texttt{?} 直接转换。问题在依赖方向：\texttt{AppError} 是各层共用的错误类型，
+按职责该落在 \texttt{heron-domain}，但它引用的是 \texttt{heron-store} 的类型，
+而 \texttt{heron-store} 依赖 \texttt{heron-domain}（\texttt{crates\pb/heron-store\pb/Cargo.toml}），
+把 \texttt{WorkspaceError} 一起带下去就形成 \texttt{domain ← store ← app} 的环。
+
+现在这条环是拆开的，但拆的不是 \texttt{WorkspaceError}，而是它背后那套共用的失败形态：
+\texttt{crates\pb/heron-domain\pb/src\pb/failure.rs} 第 15 行定义 \texttt{pub struct Conflict}，
+第 24 行定义 \texttt{pub enum Failure}（校验、IO、数据库、冲突、过期版本、找不到六种形态），
+第 84 行的 \texttt{pub enum AppError} 只引用这两个领域层自有类型，
+\texttt{Workspace} 变体里装的是 \texttt{Failure} 而不是存储错误；
+第 109 行的 \texttt{impl From<Failure> for AppError} 与第 115 行的
+\texttt{impl From<std::io::Error>} 保住 \texttt{?} 的可用性。
+存储层在自己的错误类型上实现到 \texttt{Failure} 的转换，上层只认领域类型。
+\texttt{crates\pb/heron-app\pb/src\pb/lib.rs} 第 44 行只剩一句
+\texttt{pub use heron\_domain::AppError}，\texttt{crates\pb/heron-app\pb/src\pb/error.rs} 随之删除。
+
+为什么不能只搬文件：搬动 \texttt{AppError} 的前提是先把 \texttt{Conflict} 与 \texttt{Failure}
+从 \texttt{heron-store} 挪到 \texttt{heron-domain}，再把 \texttt{heron-store}、\texttt{heron-app}、
+\texttt{heron-gpui}、\texttt{heron-mcp} 四个 crate 里匹配存储错误的代码逐处改到新的形态。
+漏改一处，\texttt{?} 就没有转换可用，编译立刻断；四个 crate 的公开错误面只能一起换。
+
+\subsection{抽出的规则与仍留在基础设施层的调用方}
+
+规则搬进 \texttt{heron-app} 之后，归位差距归零，但硬违规没有归零，只是换了位置：
+\texttt{crates\pb/heron-app\pb/src\pb/files.rs} 第 8 行与第 39 行、
+\texttt{crates\pb/heron-app\pb/src\pb/files\pb/directory\pb/editor.rs} 第 7 行、
+\texttt{crates\pb/heron-app\pb/src\pb/files\pb/directory\pb/entries.rs} 第 13 行，
+以及 \texttt{crates\pb/heron-app\pb/src\pb/writing.rs} 第 10 行与第 11 行，
+都从「基础设施层适配器」直接引用了刚抽出来的应用层规则 \texttt{snapshots} 与 \texttt{session}。
+\texttt{files.rs} 与 \texttt{writing.rs} 被判 \texttt{infrastructure}
+（\texttt{zones.tsv} 的 \texttt{app-files}、\texttt{app-writing} 分区），
+读的却是应用层的用例类型，于是形成上行引用，登记在
+\texttt{architecture\pb/baseline.tsv} 的 6 行里。
+
+为什么不能一次改完：这些调用点要的是「快照差异」与「会话代次校验」两件事，
+要让基础设施层拿到它们只有两条路——把 \texttt{SnapshotDiffRow} 这类结果类型下沉到
+\texttt{heron-domain}，或者让应用层把校验结果当参数传进来（回调或纯函数）。
+两条路都要改 \texttt{snapshots} 与 \texttt{session} 的公开签名，
+而服务这些类型的面板代码同时引用两侧，改签名会连带改界面。
+
+\subsection{performance.rs：读帧时长的计时探针}
+
+\texttt{crates\pb/heron-gpui\pb/src\pb/performance.rs} 早先按职责判基础设施层
+（\texttt{zones.tsv} 的 \texttt{gpui-probe} 分区写着「\texttt{app.rs} 跨层调用它，
+下沉到共享基础设施才能消除这条差距」），于是 \texttt{layers-check} 把它报成
+「infrastructure 层引用 application 层 \texttt{app}」——第 12 行
+\texttt{use crate::app::HeronApp} 就是那条上行引用。
+
+现在的判定是表现层，理由写在 \texttt{zones.tsv} 的同一条分区里：它读的是
+\texttt{Window}、\texttt{Context} 与帧时长快照，唯一调用方是根视图 \texttt{app.rs}，
+本身就是表现层的测量，没有第二层要用它。
+
+它仍然不能单独搬走，约束没变：探针依赖 gpui 的帧回调。要把它做成
+「不依赖 gpui 的通用计时器」，就得由界面注入时钟并在每个绘制点手动打点，
+改动面覆盖 \texttt{app.rs} 的调用点；这一步适合跟 \texttt{src\pb/} 拆成三层目录一起做，
+单独做只会多一次同样的改动。
+
+\subsection{五个面板文件}
+
+\texttt{architecture\pb/README.md} 用同一套口径逐函数统计了五个体量最大的文件：
+按「条目是否触碰 \texttt{gpui} 类型」计数，注释与 \texttt{use} 不计。
+
+\begin{longtable}{@{}L{0.40\textwidth}L{0.10\textwidth}L{0.12\textwidth}L{0.11\textwidth}L{0.18\textwidth}@{}}
+\toprule
+文件 & 总行 & 触 gpui & 纯逻辑 & 剩余逻辑是什么 \\
+\midrule
+\endhead
+\texttt{crates\pb/heron-gpui\pb/src\pb/app.rs} & 8329 & 7697 & 539 & 视图状态、输入元素与输入法编码适配 \\
+\texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/mcp.rs} & 2863 & 2528 & 273 & 视图值类型、状态机字段、时长与摘要格式化 \\
+\texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/snapshots.rs} & 2655 & 2552 & 64 & 字段占位文案、类型标签、大小格式化 \\
+\texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/writing.rs} & 2426 & 2333 & 52 & 输入焦点清理、文档记录结构、输入元素 \\
+\texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/inspector\_edit.rs} & 1568 & 1524 & 14 & 输入元素与其再导出 \\
+\bottomrule
+\end{longtable}
+
+五个文件合计 17841 行，其中 942 行（5.3\%）不含 \texttt{gpui} 类型
+（\texttt{wc -l} 会少报一行：8328 / 2862 / 2654 / 2425 / 1567，
+差额来自最后一个文件没有结尾换行）。
+
+按口径（文件里出现 \texttt{gpui} 类型即表现层；只做用例规则才判应用层），
+这五个文件现在判 \texttt{presentation}。早先它们判 \texttt{application}，
+备注是「搬迁时拆分」；那批搬迁把属性检查器规则、快照差异算法、MCP 连接线程搬进
+\texttt{heron-app} 与 \texttt{heron-mcp} 之后，剩下的 942 行逐条看下来是视图状态、
+输入元素与文案格式化——属于「怎么显示」而不是「业务怎么算」。
+判定跟着证据走，不是把差距改成零：差距是靠搬迁消掉的。
+
+为什么不能继续往 \texttt{heron-app} 里拆：这 942 行持有的是 \texttt{Tone}、\texttt{Status}、
+\texttt{DocumentState}、\texttt{PdfViewerState}、\texttt{McpUiState}、\texttt{SnapshotField}
+这类界面状态，以及输入元素与 UTF-16 到字节的换算。把它们搬进应用层，
+应用层就要为一个具体窗口的呈现方式定义类型，界面再反向依赖这些类型去填值；
+分层方向保住的是文件位置，丢的是「应用层不认识窗口」这条实际约束。
+
+\section{附录：路径与函数核对表}
+
+下表逐条列出本文档用到的路径与函数，以及在实际代码里看到的证据。
+路径全部相对仓库根，与 \texttt{architecture\pb/files.tsv} 的写法一致。
+
+\begin{longtable}{@{}L{0.04\textwidth}L{0.42\textwidth}L{0.46\textwidth}@{}}
+\toprule
+\# & 路径与符号 & 实际证据 \\
+\midrule
+\endhead
+1 & \texttt{crates\pb/heron-app\pb/src\pb/lib.rs} 的 16 个 \texttt{pub mod} &
+文件内依次声明 \texttt{algorithms} 到 \texttt{writing} 共 16 个模块 \\
+2 & \texttt{crates\pb/heron-app\pb/src\pb/startup.rs} \texttt{initial\_project}（第 73 行） &
+先读命令行参数，再读 \texttt{HERON\_PROJECT}，最后查
+\texttt{recent\_projects(10)} 并只接受 \texttt{is\_dir()} 为真的目录 \\
+3 & \texttt{crates\pb/heron-app\pb/src\pb/startup.rs} \texttt{resolve\_project\_path}（第 57 行） &
+\texttt{canonicalize} 后要求 \texttt{starts\_with(session.root())} 且 \texttt{is\_file()} \\
+4 & \texttt{crates\pb/heron-app\pb/src\pb/startup.rs} \texttt{paper\_pdf}（第 15 行）、
+\texttt{theory\_markdown}（第 44 行） &
+前者优先取已有区域的 PDF，后者取 \texttt{theory\pb/} 下第一份 \texttt{.md} \\
+5 & \texttt{crates\pb/heron-app\pb/src\pb/session.rs} \texttt{open\_project}（第 93 行） &
+\texttt{ProjectLock::acquire} → \texttt{Database::open} → \texttt{ensure\_project} →
+\texttt{load\_registry} → 六次加载 → \texttt{NEXT\_GENERATION} \\
+6 & \texttt{crates\pb/heron-app\pb/src\pb/session.rs} \texttt{accept\_generation}（第 190 行） &
+方法版，把自己的生成代次交给 \texttt{heron\_domain::failure} 的判定，
+不符返回 \texttt{AppError::StaleGeneration} \\
+7 & \texttt{crates\pb/heron-domain\pb/src\pb/failure.rs} \texttt{accept\_generation}（第 122 行） &
+唯一判定处，\texttt{pub fn}，\texttt{current == held} 才放行 \\
+8 & \texttt{crates\pb/heron-domain\pb/src\pb/failure.rs} \texttt{AppError::Workspace}（第 84 行） &
+变体持有 \texttt{Failure}（第 24 行定义），第 109 行实现 \texttt{From<Failure>} \\
+9 & \texttt{crates\pb/heron-app\pb/src\pb/session\pb/registry\_write.rs}
+\texttt{RegistryWrite::new}（第 14 行）、\texttt{check\_receipt}（第 36 行） &
+构造时抓 \texttt{registry\_revision} / \texttt{generation} / \texttt{lock}，
+提交前再比对三者 \\
+10 & \texttt{crates\pb/heron-store\pb/src\pb/workspace.rs} \texttt{check\_revision}（第 670 行） &
+\texttt{state.registry\_revision != expected} → \texttt{WorkspaceError::StaleRevision} \\
+11 & \texttt{crates\pb/heron-store\pb/src\pb/db.rs}（第 51 行）与 \texttt{workspace.rs}（第 1251 行） &
+\texttt{BEGIN IMMEDIATE} 成事务；写入时 \texttt{registry\_revision + 1} \\
+12 & \texttt{crates\pb/heron-editor\pb/src\pb/document.rs} \texttt{save}（第 498 行） &
+第 527 行重新哈希磁盘内容与 \texttt{original\_hash} 比较，不符返回冲突 \\
+13 & \texttt{crates\pb/heron-pdf\pb/src\pb/lib.rs} \texttt{render\_page}（第 155 行） &
+返回 \texttt{RenderedPage\{width, height, rgba\}}，第 49 行定义 \\
+14 & \texttt{crates\pb/heron-gpui\pb/src\pb/app.rs} \texttt{open\_pdf}（第 1395 行） &
+第 1398 行调 \texttt{resolve\_project\_path}，第 1414 行 \texttt{PdfDocument::open} \\
+15 & \texttt{crates\pb/heron-gpui\pb/src\pb/app.rs} \texttt{rendered\_page\_image}（第 8154 行） &
+\texttt{RgbaImage::from\_raw} 校验 + \texttt{pixel.swap(0\pb, 2)} + \texttt{RenderImage::new} \\
+16 & \texttt{crates\pb/heron-gpui\pb/src\pb/app.rs} \texttt{install\_pdf}（第 1354 行） &
+建 \texttt{PdfViewerState::new}，夹住页码到 \texttt{page\_count - 1} \\
+17 & \texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/pdf\pb/cache.rs} \texttt{insert\_page}（第 38 行） &
+LRU 与像素总量双上限淘汰，淘汰时 \texttt{cx.drop\_image} \\
+18 & \texttt{crates\pb/heron-mcp\pb/src\pb/desktop\_worker.rs}（第 17 / 19 / 35 / 224 行） &
+\texttt{ErrorMessage} 类型别名、\texttt{McpCommand}、\texttt{McpEvent}、
+\texttt{spawn} 起 \texttt{heron-mcp-desktop} 线程 \\
+19 & \texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/mcp.rs}（第 243 / 1242 / 1300 行） &
+\texttt{mcp\_error\_message} 注入，\texttt{spawn\_mcp\_worker} 接线，
+\texttt{mcp\_handle\_event} 逐变体消费 \\
+20 & \texttt{crates\pb/heron-mcp\pb/src\pb/main.rs}（第 28 行）与 \texttt{crates\pb/heron-mcp\pb/Cargo.toml}（第 6 行） &
+\texttt{[[bin]] name = "heron-mcp"}；stdin 逐行 \texttt{read\_input\_line}、
+\texttt{handle\_line}、\texttt{write\_response} \\
+21 & \texttt{crates\pb/heron-gpui\pb/src\pb/main.rs}（第 9 / 44 / 74 行） &
+引入 \texttt{initial\_project}，取项目根，交给 \texttt{HeronApp::new} \\
+22 & \texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/design\pb/layout.rs} \texttt{single\_line\_row}（第 6 行） &
+\texttt{Style::default()} + \texttt{relative(1.)} +
+\texttt{window.line\_height().max(min\_height)} \\
+23 & \texttt{Cargo.toml} 的 \texttt{[workspace] members} &
+12 个路径；\texttt{crates\pb/test\_support\pb/} 不在其中且无 \texttt{Cargo.toml} \\
+24 & \texttt{architecture\pb/layers.tsv} 与 \texttt{architecture\pb/baseline.tsv} &
+25 条位置规则；基线 6 条违规，首条为 \texttt{heron-editor} 依赖上行 \\
+25 & \texttt{.github\pb/workflows\pb/ci.yml} 的「三层边界检查」步骤 &
+\texttt{--selftest} 与 \texttt{--baseline} 两步串联，插在 \texttt{clippy} 与
+\texttt{cargo test --workspace} 之间 \\
+\bottomrule
+\end{longtable}
+
+以上 25 条中，1--4、9--11、13、18--20、22--25 号在写文档时重新执行了对应命令核对外部事实
+（\texttt{layers-check} 输出、\texttt{wc -l}、\texttt{Cargo.toml} 依赖、CI 步骤），
+其余为直接读取源码与表的行号。
+
+\end{document}
