@@ -1,7 +1,7 @@
 use super::*;
 use crate::app::tests::Fixture;
 use gpui::{Focusable, VisualTestContext};
-use heron_domain::{links::LinksFile, links::LINKS_PATH, links_yaml};
+use heron_domain::{links_yaml, LinksFile, LINKS_PATH};
 
 mod preview;
 

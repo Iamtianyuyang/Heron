@@ -2,7 +2,7 @@ use gpui::{
     point, px, rgb, size, Hsla, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, ScrollSource,
     TestAppContext, TouchPhase, VisualTestContext,
 };
-use heron_domain::{links::LINKS_PATH, links_yaml};
+use heron_domain::{links_yaml, LINKS_PATH};
 
 use super::{assert_idle, frame};
 use crate::app::{

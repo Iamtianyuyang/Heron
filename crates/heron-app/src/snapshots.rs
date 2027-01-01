@@ -13,11 +13,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use heron_domain::{decode_relative_path, parse_project_manifest, ProjectManifest};
 use heron_exec::{file_link_count, is_link_or_reparse, read_at_most};
-use heron_store::{
-    project_git_state, sha256_hex,
-    workcopy::snapshot::{self, Snapshot},
-    ProjectGitState,
-};
+use heron_store::{project_git_state, sha256_hex, snapshot, ProjectGitState, Snapshot};
 
 use crate::files::{read_regular_bytes, resolve_regular_file};
 use crate::session::ProjectSession;

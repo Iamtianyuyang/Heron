@@ -5,6 +5,7 @@ pub mod workspace;
 
 pub use db::Database;
 pub use workcopy::snapshot;
+pub use workcopy::snapshot::Snapshot;
 pub use workspace::{
     AnnotationChange, AnnotationColor, AnnotationPoint, AnnotationRect, AnnotationShape,
     CollapsedPane, CustomPortsState, HistoryChanges, HistoryEntity, HistoryEntityKind,

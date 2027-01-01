@@ -16,6 +16,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 mod inventory;
+mod selftest;
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Layer {
@@ -64,10 +65,10 @@ struct Verdict {
     origin: String,
 }
 
-struct Report {
-    hard: Vec<String>,
-    backlog: Vec<String>,
-    warnings: Vec<String>,
+pub(crate) struct Report {
+    pub(crate) hard: Vec<String>,
+    pub(crate) backlog: Vec<String>,
+    pub(crate) warnings: Vec<String>,
 }
 
 impl Report {
@@ -139,11 +140,11 @@ fn load_table(root: &Path, relative: &str, report: &mut Report) -> Vec<Rule> {
             zone: fields[2].trim().to_string(),
         });
     }
-    rules.sort_by(|a, b| b.prefix.len().cmp(&a.prefix.len()));
+    rules.sort_by_key(|rule| std::cmp::Reverse(rule.prefix.len()));
     rules
 }
 
-fn load_rules(root: &Path, report: &mut Report) -> Vec<Rule> {
+pub(crate) fn load_rules(root: &Path, report: &mut Report) -> Vec<Rule> {
     load_table(root, "architecture/layers.tsv", report)
 }
 
@@ -164,7 +165,7 @@ fn longest_match<'a>(rules: &'a [Rule], path: &str) -> Option<&'a Rule> {
 
 /// 职责判定：先看单文件例外（overrides.tsv），再看目录（zones.tsv），最后退回位置规则。
 /// `files.tsv` 只是这张判定的生成物，不再作为输入。
-fn load_verdicts(
+pub(crate) fn load_verdicts(
     root: &Path,
     rules: &[Rule],
     files: &[String],
@@ -200,7 +201,7 @@ fn source_extensions() -> [&'static str; 2] {
     ["rs", "go"]
 }
 
-fn walk_sources(root: &Path, out: &mut Vec<String>) {
+pub(crate) fn walk_sources(root: &Path, out: &mut Vec<String>) {
     let mut pending: Vec<std::path::PathBuf> = Vec::new();
     for top in ["crates", "services"] {
         let path = root.join(top);
@@ -261,7 +262,7 @@ fn module_path(path: &str) -> Option<(String, String)> {
     Some((krate.to_string(), trimmed.join("::")))
 }
 
-fn check_upward_imports(
+pub(crate) fn check_upward_imports(
     root: &Path,
     files: &[String],
     verdicts: &BTreeMap<String, Verdict>,
@@ -414,7 +415,7 @@ fn check_crate_dependencies(root: &Path, rules: &[Rule], report: &mut Report) {
 }
 
 /// 文件体量的两条线：超过上限直接算硬违规，超过评审线记为待评审提示。
-const FILE_SIZE_LIMIT: usize = 800;
+pub(crate) const FILE_SIZE_LIMIT: usize = 800;
 const FILE_SIZE_REVIEW: usize = 600;
 
 /// 文件体量检查。
@@ -422,10 +423,13 @@ const FILE_SIZE_REVIEW: usize = 600;
 /// 依据是 AGENTS.md「模块边界」第一条：单个文件不超过 800 行，超过 600 行要在
 /// `architecture/README.md` 里有拆分评审结论。这里只拦上限，评审线只列提示——
 /// 它们都已经有结论，靠提示兜住新冒出来的。
-fn check_file_sizes(root: &Path, files: &[String], report: &mut Report) {
+pub(crate) fn check_file_sizes(root: &Path, files: &[String], report: &mut Report) {
     let mut oversized: Vec<(usize, &str)> = Vec::new();
     let mut review: Vec<(usize, &str)> = Vec::new();
-    for path in files {
+    // tools/ 下的自研工具不在三层架构里，体量上限照样适用
+    let mut scanned: Vec<String> = files.to_vec();
+    inventory::collect_tool_sources(root, &mut scanned);
+    for path in scanned.iter() {
         if !path.ends_with(".rs") {
             continue;
         }
@@ -436,8 +440,8 @@ fn check_file_sizes(root: &Path, files: &[String], report: &mut Report) {
             review.push((lines, path.as_str()));
         }
     }
-    oversized.sort_by(|left, right| right.0.cmp(&left.0));
-    review.sort_by(|left, right| right.0.cmp(&left.0));
+    oversized.sort_by_key(|entry| std::cmp::Reverse(entry.0));
+    review.sort_by_key(|entry| std::cmp::Reverse(entry.0));
     for (lines, path) in oversized {
         report.hard.push(format!(
             "文件超过 {FILE_SIZE_LIMIT} 行（{lines} 行）: {path}"
@@ -447,88 +451,6 @@ fn check_file_sizes(root: &Path, files: &[String], report: &mut Report) {
         report.warnings.push(format!(
             "文件 {lines} 行超过评审线 {FILE_SIZE_REVIEW} 行，需在 architecture/README.md 有拆分评审结论: {path}"
         ));
-    }
-}
-
-/// 自检：在临时目录里造一棵小树，验证「反向依赖一定会被报出来」。
-fn selftest() -> ExitCode {
-    let dir = std::env::temp_dir().join(format!("layers-check-selftest-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&dir);
-    let put = |rel: &str, text: &str| {
-        let path = dir.join(rel);
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).expect("建自检目录");
-        }
-        fs::write(&path, text).expect("写自检文件");
-    };
-    put(
-        "crates/demo/src/lib.rs",
-        "pub mod app;\npub mod infra;\npub mod view;\n",
-    );
-    put("crates/demo/src/app.rs", "pub struct Thing;\n");
-    put(
-        "crates/demo/src/infra.rs",
-        "use crate::app::Thing;\n\npub fn leak(_: Thing) {}\n",
-    );
-    put(
-        "crates/demo/src/view.rs",
-        "use crate::app::Thing;\n\npub fn show(_: &Thing) {}\n",
-    );
-    put(
-        "architecture/layers.tsv",
-        "infrastructure\tcrates/demo/\tdemo\t自检用",
-    );
-    put(
-        "architecture/zones.tsv",
-        "application\tcrates/demo/src/app.rs\tdemo-app\t\ninfrastructure\tcrates/demo/src/infra.rs\tdemo-infra\t\npresentation\tcrates/demo/src/view.rs\tdemo-view\t",
-    );
-    let mut oversized = String::new();
-    for index in 0..=FILE_SIZE_LIMIT {
-        oversized.push_str(&format!("// 第 {index} 行\n"));
-    }
-    put("crates/demo/src/oversized.rs", &oversized);
-
-    let mut report = Report::new();
-    let rules = load_rules(&dir, &mut report);
-    let mut files = Vec::new();
-    walk_sources(&dir, &mut files);
-    let verdicts = load_verdicts(&dir, &rules, &files, &mut report);
-    check_upward_imports(&dir, &files, &verdicts, &mut report);
-    check_file_sizes(&dir, &files, &mut report);
-    let _ = fs::remove_dir_all(&dir);
-
-    let upward: Vec<&String> = report
-        .hard
-        .iter()
-        .filter(|m| m.starts_with("上行依赖"))
-        .collect();
-    let too_long: Vec<&String> = report
-        .hard
-        .iter()
-        .filter(|m| m.starts_with("文件超过"))
-        .collect();
-    let size_ok = too_long.len() == 1 && too_long[0].contains("oversized.rs");
-    println!(
-        "自检：{} 处超长文件被报出（应为 1 处，指向 oversized.rs）",
-        too_long.len()
-    );
-    for item in &too_long {
-        println!("  - {item}");
-    }
-    let ok = upward.len() == 1 && upward[0].contains("infra.rs") && size_ok;
-    println!(
-        "自检：{} 处反向依赖被报出（应为 1 处，指向 infra.rs）",
-        upward.len()
-    );
-    for item in &upward {
-        println!("  - {item}");
-    }
-    if ok {
-        println!("自检结果: 通过");
-        ExitCode::SUCCESS
-    } else {
-        println!("自检结果: 失败");
-        ExitCode::FAILURE
     }
 }
 
@@ -553,7 +475,7 @@ fn main() -> ExitCode {
             "--strict" => strict = true,
             "--baseline" => baseline_mode = true,
             "--baseline-write" => baseline_write = true,
-            "--selftest" => return selftest(),
+            "--selftest" => return selftest::run(),
             "--limit" => {
                 if let Some(value) = args.next() {
                     limit = value.parse().unwrap_or(40);
@@ -622,7 +544,7 @@ fn main() -> ExitCode {
                       # layer 是「这个文件的代码实际在做什么」，与 architecture/layers.tsv 的位置规则对照即得归位差距。\n";
         let path = root.join("architecture/files.tsv");
         if let Err(error) = fs::write(&path, format!("{header}{}\n", lines.join("\n"))) {
-            eprintln!("{}{}: {error}", "写 ", path.display());
+            eprintln!("写 {}: {error}", path.display());
             return ExitCode::from(2);
         }
         println!("已生成 {}（{} 个文件）", path.display(), lines.len());

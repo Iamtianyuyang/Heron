@@ -3,7 +3,7 @@ use crate::app::tests::{
     click, legacy_contract_file, pump_visual_until, setup_pdf_project, setup_project, Fixture,
 };
 use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
-use heron_domain::{links::LINKS_PATH, links_yaml};
+use heron_domain::{links_yaml, LINKS_PATH};
 use std::fs;
 
 mod flash;

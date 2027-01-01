@@ -25,7 +25,7 @@ pub fn run(root: &Path, sources: &[String], strict: bool) -> ExitCode {
     files.sort();
     files.dedup();
 
-    let sizes = measure(&root, &files);
+    let sizes = measure(root, &files);
     let crates = crate_names(root);
     let surface: BTreeMap<String, BTreeSet<String>> = crates
         .iter()
@@ -36,9 +36,9 @@ pub fn run(root: &Path, sources: &[String], strict: bool) -> ExitCode {
             eprintln!("{name}: {set:?}");
         }
     }
-    let deep = deep_imports(&root, &files, &surface);
+    let deep = deep_imports(root, &files, &surface);
     let cycles = crate_cycles(root);
-    let orphans = orphan_modules(&root, &files);
+    let orphans = orphan_modules(root, &files);
 
     let over_600 = sizes.iter().filter(|entry| entry.1 > 600).count();
     let over_800 = sizes.iter().filter(|entry| entry.1 > 800).count();
@@ -125,7 +125,7 @@ pub fn run(root: &Path, sources: &[String], strict: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-fn collect_tool_sources(root: &Path, out: &mut Vec<String>) {
+pub(crate) fn collect_tool_sources(root: &Path, out: &mut Vec<String>) {
     let tools = root.join("tools");
     let Ok(entries) = fs::read_dir(tools) else {
         return;
@@ -167,7 +167,7 @@ fn measure(root: &Path, files: &[String]) -> Vec<(String, usize)> {
             (path.clone(), lines)
         })
         .collect();
-    sizes.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    sizes.sort_by_key(|a| (std::cmp::Reverse(a.1), a.0.clone()));
     sizes
 }
 
@@ -200,7 +200,7 @@ fn crate_names(root: &Path) -> Vec<(String, String)> {
 
 /// `lib.rs` 里对外可见的首段：`pub mod a;` 暴露 `a`，`pub use a::B;`
 /// 暴露的是 `B`——所以深层导入只允许落在 `pub mod` 名或重导出的名字上。
-fn public_surface(crate_dir: &Path) -> BTreeSet<String> {
+pub(crate) fn public_surface(crate_dir: &Path) -> BTreeSet<String> {
     let mut surface = BTreeSet::new();
     let mut roots = vec![crate_dir.join("src/lib.rs"), crate_dir.join("src/main.rs")];
     roots.retain(|path| path.is_file());
@@ -353,7 +353,7 @@ fn first_identifier(text: &str) -> String {
         .collect()
 }
 
-fn deep_imports(
+pub(crate) fn deep_imports(
     root: &Path,
     files: &[String],
     surface: &BTreeMap<String, BTreeSet<String>>,
@@ -368,38 +368,50 @@ fn deep_imports(
         };
         let own = own.0.replace('-', "_");
         let text = read_text(&root.join(path));
-        for (index, line) in text.lines().enumerate() {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with("//") {
+        for (krate, allowed) in surface {
+            if *krate == own {
                 continue;
             }
-            for (krate, allowed) in surface {
-                if *krate == own {
+            let needle = format!("{krate}::");
+            let mut cursor = 0;
+            while let Some(found) = text[cursor..].find(&needle) {
+                let start = cursor + found;
+                cursor = start + needle.len();
+                let boundary_ok = start == 0
+                    || !text[..start]
+                        .chars()
+                        .last()
+                        .map(|c| c.is_alphanumeric() || c == '_')
+                        .unwrap_or(false);
+                if !boundary_ok {
                     continue;
                 }
-                let needle = format!("{krate}::");
-                let mut cursor = 0;
-                while let Some(found) = line[cursor..].find(&needle) {
-                    let start = cursor + found;
-                    let boundary_ok = start == 0
-                        || !line[..start]
-                            .chars()
-                            .last()
-                            .map(|c| c.is_alphanumeric() || c == '_')
-                            .unwrap_or(false);
-                    let tail = &line[start + needle.len()..];
-                    let segment = first_identifier(tail);
-                    if boundary_ok && !segment.is_empty() && !allowed.contains(&segment) {
-                        let rest = tail[segment.len()..].trim_start_matches(':');
-                        let nested = first_identifier(rest);
-                        let full = if nested.is_empty() {
-                            format!("{krate}::{segment}")
-                        } else {
-                            format!("{krate}::{segment}::{nested}")
-                        };
-                        out.push(format!("{path}\t{}\t{krate}\t{segment}\t{full}", index + 1));
+                if text[..start]
+                    .rsplit('\n')
+                    .next()
+                    .unwrap_or("")
+                    .trim_start()
+                    .starts_with("//")
+                {
+                    continue;
+                }
+                let tail = &text[start + needle.len()..];
+                let mut segments = Vec::new();
+                parse_use_tree(tail, 0, &mut segments);
+                for segment in segments {
+                    if allowed.contains(&segment) {
+                        continue;
                     }
-                    cursor = start + needle.len();
+                    let nested = following_segment(tail, &segment);
+                    let full = if nested.is_empty() {
+                        format!("{krate}::{segment}")
+                    } else {
+                        format!("{krate}::{segment}::{nested}")
+                    };
+                    out.push(format!(
+                        "{path}\t{}\t{krate}\t{segment}\t{full}",
+                        line_number(&text, start)
+                    ));
                 }
             }
         }
@@ -407,6 +419,106 @@ fn deep_imports(
     out.sort();
     out.dedup();
     out
+}
+
+/// 解析 `crate::` 之后的一段 use 路径，收集其中每个「首段」名字。
+///
+/// 花括号组里的条目与它所在层级同级，所以
+/// `use heron_domain::{links::LinksFile, links_yaml};` 里的 `links` 也算首段。
+fn parse_use_tree(text: &str, depth: usize, out: &mut Vec<String>) -> usize {
+    let bytes = text.as_bytes();
+    let mut index = skip_spaces(bytes, 0);
+    if index >= bytes.len() {
+        return index;
+    }
+    if bytes[index] == b'{' {
+        index += 1;
+        loop {
+            index = skip_spaces(bytes, index);
+            if index >= bytes.len() {
+                return index;
+            }
+            if bytes[index] == b'}' {
+                return index + 1;
+            }
+            let consumed = parse_use_tree(&text[index..], depth, out);
+            if consumed == 0 {
+                return index + 1;
+            }
+            index += consumed;
+            index = skip_spaces(bytes, index);
+            if index < bytes.len() && bytes[index] == b',' {
+                index += 1;
+            }
+        }
+    }
+    if bytes[index] == b'*' {
+        return index + 1;
+    }
+    let (segment, end) = take_identifier(text, index);
+    if end == index {
+        return index;
+    }
+    index = end;
+    if depth == 0 && segment != "self" {
+        out.push(segment);
+    }
+    let after = skip_spaces(bytes, index);
+    if after + 1 < bytes.len() && &text[after..after + 2] == "::" {
+        index = after + 2;
+        index += parse_use_tree(&text[index..], depth + 1, out);
+    } else {
+        // 「x as y」「x as _」：别名不是路径，跳过
+        let (word, word_end) = take_identifier(text, after);
+        if word == "as" {
+            let alias_start = skip_spaces(bytes, word_end);
+            let (_, alias_end) = take_identifier(text, alias_start);
+            index = if alias_end == alias_start {
+                alias_start + 1
+            } else {
+                alias_end
+            };
+        }
+    }
+    index
+}
+
+fn skip_spaces(bytes: &[u8], mut index: usize) -> usize {
+    while index < bytes.len() && (bytes[index] as char).is_whitespace() {
+        index += 1;
+    }
+    index
+}
+
+fn take_identifier(text: &str, index: usize) -> (String, usize) {
+    let bytes = text.as_bytes();
+    let mut end = index;
+    while end < bytes.len() && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b'_') {
+        end += 1;
+    }
+    (text[index..end].to_string(), end)
+}
+
+/// 违规报告里显示 `crate::segment::nested` 用。
+fn following_segment(tail: &str, segment: &str) -> String {
+    let Some(position) = tail.find(segment) else {
+        return String::new();
+    };
+    let rest = &tail[position + segment.len()..];
+    let rest = rest.trim_start_matches(|c: char| c == ':' || c.is_whitespace());
+    if rest.starts_with('{') {
+        return String::new();
+    }
+    let (word, end) = take_identifier(rest, 0);
+    if word == "as" {
+        let alias = first_identifier(rest[end..].trim_start());
+        return if alias == "_" { String::new() } else { alias };
+    }
+    word
+}
+
+fn line_number(text: &str, offset: usize) -> usize {
+    text[..offset].bytes().filter(|byte| *byte == b'\n').count() + 1
 }
 
 fn crate_cycles(root: &Path) -> Vec<String> {
@@ -441,10 +553,8 @@ fn crate_cycles(root: &Path) -> Vec<String> {
             let key = key.trim().trim_matches('"');
             let base = key.split('.').next().unwrap_or(key);
             let name = base.replace('-', "_");
-            if name.starts_with("heron_") || name == "test_support" {
-                if name != own {
-                    deps.insert(name);
-                }
+            if (name.starts_with("heron_") || name == "test_support") && name != own {
+                deps.insert(name);
             }
         }
         graph.insert(own, deps);

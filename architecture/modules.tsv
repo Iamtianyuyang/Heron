@@ -10,7 +10,6 @@ crates/heron-app/src/algorithms/tests.rs	783	601-800
 crates/heron-markdown/src/math/parser.rs	781	601-800
 crates/heron-gpui/src/app/editor_edit.rs	774	601-800
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/actions/mod.rs	770	601-800
-tools/layers-check/src/main.rs	762	601-800
 crates/heron-gpui/src/app/shell.rs	748	601-800
 crates/heron-gpui/src/app/code_outline/render.rs	747	601-800
 crates/heron-mcp/src/crypto.rs	741	601-800
@@ -24,6 +23,7 @@ crates/heron-app/src/settings.rs	705	601-800
 crates/heron-markdown/tests/model.rs	704	601-800
 crates/heron-app/src/session.rs	690	601-800
 crates/heron-app/tests/writing.rs	686	601-800
+tools/layers-check/src/main.rs	684	601-800
 crates/heron-gpui/src/app/writing/render.rs	682	601-800
 crates/heron-gpui/src/app/snapshots/render.rs	681	601-800
 crates/heron-store/src/workspace.rs	677	601-800
@@ -33,6 +33,7 @@ crates/heron-gpui/src/app/reading_pair/anchors/blocks/ports.rs	668	601-800
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/ports_edit.rs	667	601-800
 crates/heron-gpui/src/app/algorithms/state.rs	664	601-800
 crates/heron-store/src/workspace/rows.rs	662	601-800
+tools/layers-check/src/inventory.rs	656	601-800
 crates/heron-markdown/src/model/builder.rs	640	601-800
 crates/heron-mcp/tests/stdio/desktop.rs	634	601-800
 crates/heron-store/src/tests.rs	630	601-800
@@ -61,7 +62,6 @@ crates/heron-app/src/session/tests/mod.rs	562	400-600
 crates/heron-gpui/src/app/algorithms/list.rs	556	400-600
 crates/heron-gpui/src/app/tool_motion.rs	552	400-600
 crates/heron-mcp/tests/stdio.rs	547	400-600
-tools/layers-check/src/inventory.rs	546	400-600
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/bundle/tests.rs	541	400-600
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/bundle_input.rs	539	400-600
 crates/heron-process/src/lib.rs	537	400-600
@@ -261,12 +261,12 @@ crates/heron-gpui/src/app/reading_pair/annotate/tests.rs	309	under-400
 crates/heron-gpui/src/app/reading_pair/navigator/inspector/view.rs	309	under-400
 crates/heron-gpui/src/performance.rs	309	under-400
 crates/heron-gpui/src/app/tests/canvas_nesting.rs	308	under-400
-crates/heron-gpui/src/app/reading_pair/anchors/tests.rs	307	under-400
 crates/heron-gpui/src/app/design/tokens.rs	304	under-400
-crates/heron-app/src/snapshots.rs	303	under-400
+crates/heron-gpui/src/app/reading_pair/anchors/tests.rs	304	under-400
 crates/heron-gpui/src/app/construct.rs	303	under-400
 crates/heron-gpui/src/app/tests/support/assertions.rs	302	under-400
 crates/heron-mcp/src/desktop/validate.rs	302	under-400
+crates/heron-app/src/snapshots.rs	299	under-400
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/planner/tests.rs	299	under-400
 crates/heron-gpui/src/app/reading_pair/margins/queue.rs	299	under-400
 crates/heron-gpui/src/app/snapshots/research_copy/checkpoint/view.rs	298	under-400
@@ -575,6 +575,7 @@ crates/heron-app/src/session/region_link.rs	134	under-400
 crates/heron-app/src/session/tests/region_link.rs	134	under-400
 crates/heron-gpui/src/app/reading_pair/anchors/adjust/commit.rs	134	under-400
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/bundle/dto.rs	134	under-400
+tools/layers-check/src/selftest.rs	134	under-400
 crates/heron-app/src/session/history.rs	132	under-400
 crates/heron-gpui/src/app/reading_pair/navigator/tests/canvas.rs	132	under-400
 crates/heron-pdf/tests/flash_attention.rs	132	under-400
@@ -768,8 +769,8 @@ crates/heron-app/src/files/directory/editor.rs	47	under-400
 crates/heron-editor/src/document/parameters/identifier.rs	47	under-400
 crates/heron-editor/src/document/recovery/tests.rs	47	under-400
 crates/heron-gpui/src/app/window_close.rs	47	under-400
+crates/heron-store/src/lib.rs	47	under-400
 crates/heron-app/tests/flash_outline.rs	46	under-400
-crates/heron-store/src/lib.rs	45	under-400
 crates/test_support/temp_dir.rs	45	under-400
 crates/heron-app/src/session/reading_position/selection.rs	44	under-400
 services/heron-network/zotero_test.go	44	under-400

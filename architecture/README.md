@@ -72,25 +72,20 @@ cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
 | 有向无环依赖 | 从各 crate `Cargo.toml` 的依赖声明建图，深度优先找环 |
 | 单一入口（模块级） | `src/` 里没有任何 `mod` 声明指向的文件是孤儿 |
 
-**当前实测**（589 个源码文件，`tools/` 下两个检查器也算在内）：
+**当前实测**（806 个源码文件，`crates/`、`services/` 与 `tools/` 下的自研工具都算在内）：
 
 | 指标 | 数量 |
 | --- | --- |
-| 超过 600 行 | 60 |
-| 超过 800 行 | 42 |
-| 超过 1000 行 | 33 |
-| 跨 crate 深层导入 | 241 |
+| 超过 600 行 | 45 |
+| 超过 800 行 | 0 |
+| 超过 1000 行 | 0 |
+| 跨 crate 深层导入 | 0 |
 | crate 依赖环 | 0 |
 | 未声明文件 | 0 |
 
-241 条深层导入集中在 `heron_domain::links` 99、`heron_app::settings` 43、`heron_domain::paths` 21、
-`heron_app::session` 15、`heron_store::workcopy` 12、`heron_domain::selection` 10、
-`heron_app::inspector` 9。其中 68 条的目标名在 crate 根上本来就有重导出，改引用即可；
-其余 173 条（52 个不同路径）要先在对应 `lib.rs` 补 `pub use`。
-
-整改顺序：先补重导出、只改引用路径，按 crate 一提交；再按体量清单拆文件。门禁暂不接
-`--strict`——现在 42 个文件超 800 行、241 条深层导入，接上就是全红；清到 0 之后再把
-`--inventory --strict` 加进 CI。
+基线最多时是 60 / 42 / 33 / 241 条，现在四项都清了。清账分两步做：先把 241 条深层导入改成
+引用 `lib.rs` 重导出的名字（需要补重导出的就在对应 `lib.rs` 补 `pub use`，按 crate 一提交），
+再按体量清单拆文件。这一批之后 `--strict` 已经接进 CI 与 `verify.mjs`，再出现就是红灯。
 
 ## 检查报三类问题
 
@@ -104,13 +99,14 @@ cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
 
 `tools/layers-check` 把 AGENTS.md「模块边界」第一条机械化：
 
+- 扫描范围是 `crates/`、`services/` 与 `tools/` 下所有 `.rs`，自研工具不例外。
 - 超过 800 行的 `.rs` 文件记为**硬违规**，`--strict`（CI 与 `verify.mjs` 都用这个）直接失败；
   自检 `--selftest` 造一个 801 行的文件，确认它真的会被拦下。
 - 601–800 行记为**提示**，条件是这个文件在下面的表里有结论。新增文件落进这个区间会出现在提示里，
   逼着补一句「为什么它不该拆」。
 - 报表模式（`--inventory`）仍按 600/800/1000 三档列出全仓行数，落在 `architecture/modules.tsv`。
 
-### 600–800 行文件的评审结论（43 个）
+### 600–800 行文件的评审结论（45 个）
 
 判据是「拆开之后，读者要跳几次才能看懂一条流程」。测试文件、一次绘制流程、一次往返协议
 算「跳一次就丢上下文」，保持整体；同一文件里装着两类互不相干的操作才算可拆。
@@ -140,6 +136,7 @@ cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
 | 704 | `crates/heron-markdown/tests/model.rs` | 保持：模型层端到端用例集 |
 | 690 | `crates/heron-app/src/session.rs` | 保持：`ProjectSession` 的一条会话生命周期 |
 | 686 | `crates/heron-app/tests/writing.rs` | 保持：写作资产用例集 |
+| 684 | `tools/layers-check/src/main.rs` | 保持：命令行入口——读参数、按顺序跑六个检查、拼报表，拆开只是把一屏代码分到两个文件 |
 | 682 | `crates/heron-gpui/src/app/writing/render.rs` | 保持：一次绘制流程 |
 | 681 | `crates/heron-gpui/src/app/snapshots/render.rs` | 保持：一次绘制流程 |
 | 677 | `crates/heron-store/src/workspace.rs` | 保持：工作区门面，子模块已按行/链接/迁移分好 |
@@ -149,6 +146,7 @@ cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
 | 667 | `crates/heron-gpui/src/app/reading_pair/anchors/blocks/ports_edit.rs` | 保持：端口编辑，已与几何分开 |
 | 664 | `crates/heron-gpui/src/app/algorithms/state.rs` | 保持：面板状态机 |
 | 662 | `crates/heron-store/src/workspace/rows.rs` | 保持：行读写映射 |
+| 658 | `tools/layers-check/src/inventory.rs` | 保持：偏差清单与两份表生成器的单一实现，分区规则、公开面解析、深层导入扫描共用一套路径处理 |
 | 640 | `crates/heron-markdown/src/model/builder.rs` | 保持：模型构建顺序即语义 |
 | 634 | `crates/heron-mcp/tests/stdio/desktop.rs` | 保持：桌面配对用例集 |
 | 630 | `crates/heron-store/src/tests.rs` | 保持：仓储层用例集 |
@@ -162,7 +160,7 @@ cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
 | 604 | `crates/heron-store/src/workspace/tests/margin.rs` | 保持：页边注用例集 |
 
 三个「可拆」的文件是下一批的候选：它们各自装着两类互不相干的操作，拆完之后仍然是一条流程。
-其余 40 个按上面的判据保持整体，等它们真的越过 800 行再拆。
+其余 42 个（含 `tools/` 下两个自研工具）按上面的判据保持整体，等它们真的越过 800 行再拆。
 
 ## 收尾账：12 条 → 0 条
 
