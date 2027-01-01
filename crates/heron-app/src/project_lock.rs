@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use heron_store::PROJECT_LOCK_FILE;
 use serde::{Deserialize, Serialize};
 
-use crate::error::AppError;
+use heron_domain::AppError;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct LockRecord {

@@ -1,4 +1,5 @@
 use super::*;
+use heron_domain::Failure;
 
 fn assert_matches_reload(session: &ProjectSession) {
     let loaded = session
@@ -115,7 +116,7 @@ fn stale_replay_never_changes_the_session_snapshot() {
     for result in [session.undo(), session.redo()] {
         assert!(matches!(
             result,
-            Err(AppError::Workspace(WorkspaceError::StaleRevision { .. }))
+            Err(AppError::Workspace(Failure::StaleRevision { .. }))
         ));
         assert_eq!(session.registry(), &snapshot);
         assert_eq!(session.state(), &snapshot.state);

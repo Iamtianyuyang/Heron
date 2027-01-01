@@ -7,9 +7,3 @@ crate 依赖上行：heron-editor（infrastructure 层）依赖 heron-app（appl
 上行依赖 crates/heron-app/src/files/directory/entries.rs: infrastructure 层引用 application 层 `snapshots`（crates/heron-app/src/snapshots.rs）
 上行依赖 crates/heron-app/src/writing.rs: infrastructure 层引用 application 层 `session`（crates/heron-app/src/session.rs）
 上行依赖 crates/heron-app/src/writing.rs: infrastructure 层引用 application 层 `snapshots`（crates/heron-app/src/snapshots.rs）
-上行依赖 crates/heron-gpui/src/app.rs: application 层引用 presentation 层 `markdown_view`（crates/heron-gpui/src/markdown_view.rs）
-上行依赖 crates/heron-gpui/src/app/snapshots.rs: application 层引用 presentation 层 `app::shell`（crates/heron-gpui/src/app/shell.rs）
-上行依赖 crates/heron-gpui/src/app/writing.rs: application 层引用 presentation 层 `app::design`（crates/heron-gpui/src/app/design/mod.rs）
-上行依赖 crates/heron-gpui/src/app/writing.rs: application 层引用 presentation 层 `app::shell`（crates/heron-gpui/src/app/shell.rs）
-上行依赖 crates/heron-gpui/src/app/writing.rs: application 层引用 presentation 层 `markdown_view`（crates/heron-gpui/src/markdown_view.rs）
-上行依赖 crates/heron-gpui/src/performance.rs: infrastructure 层引用 application 层 `app`（crates/heron-gpui/src/app.rs）

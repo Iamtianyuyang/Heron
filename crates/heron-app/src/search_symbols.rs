@@ -8,7 +8,7 @@ use heron_index::{
     index_c_family, index_plugin, plugin_signature, IndexDiagnostic, PluginSignature,
 };
 
-use crate::error::AppError;
+use heron_domain::AppError;
 
 const MAX_QUERY_CHARS: usize = 200;
 const DEFAULT_SYMBOL_LIMIT: usize = 60;

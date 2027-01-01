@@ -116,7 +116,7 @@ fn sqlite_is_authoritative_and_export_matches_legacy_yaml_baseline() {
     assert_eq!(reopened.registry().file.regions[0].label, "SQLite 中的更新");
     let error = reopened.export_yaml().unwrap_err();
     match error {
-        AppError::Workspace(heron_store::WorkspaceError::Conflict(conflict)) => {
+        AppError::Workspace(heron_domain::Failure::Conflict(conflict)) => {
             assert_eq!(conflict.code, "file-removed");
         }
         other => panic!("expected file-removed conflict, got {other:?}"),
@@ -134,7 +134,7 @@ fn external_edit_blocks_export_until_explicit_reimport() {
     fs::write(project.join(LINKS_PATH), &external_yaml).unwrap();
     let error = session.export_yaml().unwrap_err();
     match error {
-        AppError::Workspace(heron_store::WorkspaceError::Conflict(conflict)) => {
+        AppError::Workspace(heron_domain::Failure::Conflict(conflict)) => {
             assert_eq!(conflict.code, "file-changed");
         }
         other => panic!("expected file-changed conflict, got {other:?}"),
@@ -166,7 +166,7 @@ fn mutations_of_code_blocks_links_and_evidence_round_trip() {
     let must_fail = session.upsert_link(duplicate).err().unwrap();
     assert!(matches!(
         must_fail,
-        AppError::Workspace(heron_store::WorkspaceError::Validation(_))
+        AppError::Workspace(heron_domain::Failure::Validation(_))
     ));
     let link = Link {
         id: "lnk_added".to_string(),

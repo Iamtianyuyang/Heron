@@ -1,4 +1,5 @@
 use super::*;
+use heron_domain::Failure;
 
 fn verified(session: &ProjectSession) -> BlockEdit {
     let mut edit = session
@@ -44,7 +45,7 @@ fn paper_write_rejects_an_unverified_plan_or_stale_project_and_revision() {
     add(&mut session, "other", 260, 400);
     assert!(matches!(
         write.run(),
-        Err(AppError::Workspace(WorkspaceError::StaleRevision { .. }))
+        Err(AppError::Workspace(Failure::StaleRevision { .. }))
     ));
     let saved = session
         .database

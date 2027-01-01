@@ -1,4 +1,5 @@
 pub mod exclusions;
+pub mod failure;
 pub mod links;
 pub mod paths;
 pub mod project;
@@ -7,6 +8,7 @@ pub mod selection;
 pub mod yaml_guard;
 
 pub use exclusions::{is_index_excluded_dir, is_runtime_dir, INDEX_ONLY_DIRS, RUNTIME_DIRS};
+pub use failure::{accept_generation, AppError, Conflict, Failure};
 pub use links::{
     links_yaml, parse_links, parse_links_lenient, CodeAnchor, FrameEndpoint, FrameOwner, FramePort,
     FramePortSet, FrameSide, Link, LinksFile, PortBinding, QuoteAnchor, Region, RegionKind, Review,

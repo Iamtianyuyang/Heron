@@ -10,8 +10,8 @@ use std::path::{Path, PathBuf};
 use heron_store::workcopy::snapshot::transfer;
 use serde_json::Value;
 
-use crate::error::AppError;
 use crate::snapshots::{local_copy_parent, ProjectSnapshot, SnapshotContext};
+use heron_domain::AppError;
 
 pub const MAX_RESEARCH_RECORDS_BYTES: usize = transfer::RECORD_LIMIT;
 pub const MAX_RESEARCH_ARCHIVE_SETS: usize = 1024;

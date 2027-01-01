@@ -9,8 +9,8 @@ use heron_domain::paths::{encode_component, relative_path};
 use heron_index::{heading_slugs, slugify};
 
 use crate::code_memory::CodeLocation;
-use crate::error::AppError;
 use crate::files::read_text_file;
+use heron_domain::AppError;
 
 pub const DEFAULT_FILE_LIMIT: usize = 150;
 pub const MAX_REFERENCES_PER_SYMBOL: usize = 32;

@@ -7,9 +7,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use heron_store::sha256_hex;
 
-use crate::error::AppError;
 use crate::session::ProjectSession;
 use crate::snapshots::is_link_or_reparse;
+use heron_domain::AppError;
 
 pub const WRITING_DIR: &str = "theory";
 pub const MAX_WRITING_BYTES: usize = 2 * 1024 * 1024;
@@ -97,7 +97,7 @@ impl WritingContext {
 
     /// Accepts only the current session generation; an older captured context is stale.
     pub fn accept_generation(&self, current_generation: u64) -> Result<(), AppError> {
-        crate::error::accept_generation(self.generation, current_generation)
+        heron_domain::accept_generation(self.generation, current_generation)
     }
 
     /// Lists direct regular `theory/*.md` children, skipping hidden and linked entries.

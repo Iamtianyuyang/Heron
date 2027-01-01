@@ -5,8 +5,8 @@ use std::path::{Path, PathBuf};
 use encoding_rs::{Encoding, UTF_8};
 use heron_domain::paths::relative_path;
 
-use crate::error::AppError;
 use crate::snapshots::resolve_regular_file;
+use heron_domain::AppError;
 
 mod directory;
 pub use directory::{list_directory, DirectoryContext, DirectoryCursor, DirectoryPage};

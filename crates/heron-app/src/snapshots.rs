@@ -19,8 +19,8 @@ use heron_store::{
     ProjectGitState,
 };
 
-use crate::error::AppError;
 use crate::session::ProjectSession;
+use heron_domain::AppError;
 
 pub const MAX_SNAPSHOT_RESTORE_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_PROJECT_MANIFEST_BYTES: u64 = 64 * 1024;
@@ -335,7 +335,7 @@ impl SnapshotContext {
     }
 
     pub fn accept_generation(&self, current_generation: u64) -> Result<(), AppError> {
-        crate::error::accept_generation(self.generation, current_generation)
+        heron_domain::accept_generation(self.generation, current_generation)
     }
 
     /// Computes the immutable snapshot identity and file map without storing it.

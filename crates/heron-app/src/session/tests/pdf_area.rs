@@ -1,5 +1,6 @@
 use super::*;
 use heron_domain::links::PageArea;
+use heron_domain::Failure;
 use heron_store::sha256_hex;
 
 mod blocks;
@@ -310,7 +311,7 @@ fn pdf_area_stale_revision_rejects_entire_tree() {
         .unwrap();
     assert!(matches!(
         session.commit_pdf_area_edit(&plan, &area(0, 890)),
-        Err(AppError::Workspace(WorkspaceError::StaleRevision { .. }))
+        Err(AppError::Workspace(Failure::StaleRevision { .. }))
     ));
     assert_eq!(session.registry(), &previous);
     session.reload().unwrap();

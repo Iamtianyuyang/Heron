@@ -7,8 +7,8 @@ use heron_domain::exclusions::is_runtime_dir;
 use heron_domain::paths::{decode_relative_path, encode_component, relative_path};
 use heron_store::PROJECT_LOCK_FILE;
 
-use crate::error::AppError;
 use crate::files::read_source_text;
+use heron_domain::AppError;
 
 const MAX_DEPTH: usize = 8;
 const MAX_QUERY_CHARS: usize = 200;

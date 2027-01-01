@@ -16,9 +16,9 @@ use heron_store::{
     ReadingSelection, ReadingState, StrokeMode, WorkspaceError, YamlExportResult, YamlImportResult,
 };
 
-use crate::error::AppError;
 use crate::files::{self, DirectoryListing, TextDocument};
 use crate::project_lock::ProjectLock;
+use heron_domain::AppError;
 
 mod annotations;
 pub mod associations;
@@ -698,6 +698,7 @@ mod tests {
         LinksFile, QuoteAnchor, Region, RegionKind, Review, Source, TheoryRange, LINKS_PATH,
     };
     use heron_domain::links_yaml;
+    use heron_domain::Failure;
     use heron_store::{Database, MarginPosition, WorkspaceError};
     use tempfile::tempdir;
 
@@ -826,10 +827,7 @@ mod tests {
                 false,
             ))
             .unwrap_err();
-        assert!(matches!(
-            error,
-            AppError::Workspace(WorkspaceError::Validation(_))
-        ));
+        assert!(matches!(error, AppError::Workspace(Failure::Validation(_))));
         assert_eq!(session.margin_positions(), before_invalid.as_slice());
         assert_eq!(session.state().registry_revision, initial_revision);
 
@@ -938,10 +936,7 @@ mod tests {
         let missing = session
             .remove_margin_position("papers/ddpm.pdf", "link-note:lnk_noise")
             .unwrap_err();
-        assert!(matches!(
-            missing,
-            AppError::Workspace(WorkspaceError::NotFound(_))
-        ));
+        assert!(matches!(missing, AppError::Workspace(Failure::NotFound(_))));
         assert_eq!(session.margin_positions().len(), 1);
 
         let revision = session.state().registry_revision;
@@ -995,7 +990,7 @@ mod tests {
             .unwrap_err();
         assert_eq!(
             stale,
-            AppError::Workspace(WorkspaceError::StaleRevision {
+            AppError::Workspace(Failure::StaleRevision {
                 expected: revision_before_external,
                 actual: revision_before_external + 1,
             })
@@ -1033,7 +1028,7 @@ mod tests {
         );
         assert!(matches!(
             session.undo(),
-            Err(AppError::Workspace(WorkspaceError::NotFound(_)))
+            Err(AppError::Workspace(Failure::NotFound(_)))
         ));
 
         let revision_before_export = session.state().registry_revision;
@@ -1122,10 +1117,7 @@ mod tests {
                 ),
             )
             .unwrap_err();
-        assert!(matches!(
-            error,
-            AppError::Workspace(WorkspaceError::Validation(_))
-        ));
+        assert!(matches!(error, AppError::Workspace(Failure::Validation(_))));
         assert_eq!(session.state().registry_revision, revision_before_atomic);
         assert_eq!(
             session

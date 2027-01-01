@@ -13,11 +13,11 @@ presentation	crates/heron-gpui/src/app/shell.rs	gpui-shell	应用外壳布局（
 presentation	crates/heron-gpui/src/app/tool_motion.rs	gpui-tool-motion	工具切换的动效参数与绘制
 presentation	crates/heron-gpui/src/app/tool_skins.rs	gpui-tool-skins	工具皮肤选择界面
 presentation	crates/heron-gpui/src/app/widgets.rs	gpui-widgets	公共绘制小件
-application	crates/heron-gpui/src/app.rs	gpui-root	HeronApp 根状态机与根视图（搬迁时拆分）
-application	crates/heron-gpui/src/app/inspector_edit.rs	gpui-inspector-edit	属性编辑的提交规则（搬迁时拆分）
-application	crates/heron-gpui/src/app/mcp.rs	gpui-mcp	MCP 面板的调用与编排（搬迁时拆分）
-application	crates/heron-gpui/src/app/snapshots.rs	gpui-snapshots	快照复制与检查点编排（搬迁时拆分）
-application	crates/heron-gpui/src/app/writing.rs	gpui-writing	写作面板的文档状态（搬迁时拆分）
+presentation	crates/heron-gpui/src/app.rs	gpui-root	HeronApp 根视图：剩余条目是视图状态（Tone/Status、DocumentState、PdfViewerState、CenterView 等）、输入元素与 EntityInputHandler 的编码适配；用例规则已搬到 heron-app（文档、首屏、文本）
+presentation	crates/heron-gpui/src/app/inspector_edit.rs	gpui-inspector-edit	属性面板视图与输入元素；字段提交规则在 heron_app::inspector
+presentation	crates/heron-gpui/src/app/mcp.rs	gpui-mcp	MCP 面板视图：McpUiState 等视图值类型与日期/摘要格式化；连接线程在 heron-mcp::desktop_worker
+presentation	crates/heron-gpui/src/app/snapshots.rs	gpui-snapshots	快照面板视图：字段占位、类型标签与大小格式化；并排差异算法在 heron_app::snapshots
+presentation	crates/heron-gpui/src/app/writing.rs	gpui-writing	写作面板视图与文本输入状态；草稿规则（标题校验、清洗、保存）在 heron_app::writing
 # ---- 文件名约定：这些后缀/名字的文件在 gpui 里一律是表现 ----
 presentation	*/view.rs	gpui-view	视图模块
 presentation	*/view/	gpui-view	视图目录（这个在后缀规则里按目录前缀匹配）

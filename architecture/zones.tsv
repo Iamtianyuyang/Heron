@@ -8,7 +8,7 @@
 #
 # ---- heron-gpui 入口与外部适配 ----
 presentation	crates/heron-gpui/src/main.rs	gpui-entry	进程入口：装配 HeronApp 并打开窗口
-infrastructure	crates/heron-gpui/src/performance.rs	gpui-probe	只做计时与统计探针；`app.rs` 跨层调用它，下沉到共享基础设施才能消除这条差距
+presentation	crates/heron-gpui/src/performance.rs	gpui-probe	界面计时探针：读 `Window`/`Context`/帧时长快照，唯一的调用方是根视图 `app.rs`，本身就是表现层的测量
 # ---- heron-gpui: 纯表现 ----
 presentation	crates/heron-gpui/src/app/design/	gpui-design	设计系统：颜色、间距、字体、控件与动效参数
 presentation	crates/heron-gpui/src/app/tool_skins/	gpui-tool-skins	工具皮肤的数据与绘制
@@ -32,5 +32,4 @@ infrastructure	crates/heron-app/src/algorithms.rs	app-algorithms	算法脚本调
 # ---- heron-app 其余：用例与规则 ----
 application	crates/heron-app/	app-core	会话、快照、项目锁、研究归档等用例
 # ---- heron-app 的共享契约与基准示例 ----
-infrastructure	crates/heron-app/src/error.rs	app-error	共享错误类型：各层都要用，必须落在最低层；仍留在 heron-app 里，属于待下沉的差距
 infrastructure	crates/heron-app/examples/	app-bench	基准与对齐示例

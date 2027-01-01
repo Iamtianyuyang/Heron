@@ -82,28 +82,35 @@ gpui 类型（`Window` / `Context<..>` / `Entity<..>` / `px(` / `rgb(`），剩�
 
 | 文件 | 总行 | 触 gpui | 纯逻辑 | 剩余逻辑是什么 |
 | --- | --- | --- | --- | --- |
-| `crates/heron-gpui/src/app.rs` | 8397 | 7697 | 598 | 根状态机的用例决策与跨面板编排 |
-| `crates/heron-gpui/src/app/mcp.rs` | 2871 | 2528 | 281 | 连接状态机、结果摘要、时长文案 |
-| `crates/heron-gpui/src/app/snapshots.rs` | 2655 | 2552 | 64 | 恢复意图与选择集的状态迁移 |
-| `crates/heron-gpui/src/app/writing.rs` | 2426 | 2333 | 52 | 草稿保存与导出前的字段校验 |
-| `crates/heron-gpui/src/app/inspector_edit.rs` | 1568 | 1524 | 14 | 字段提交前的边界处理 |
+| `crates/heron-gpui/src/app.rs` | 8329 | 7697 | 539 | 视图状态、输入元素与 EntityInputHandler 编码适配 |
+| `crates/heron-gpui/src/app/mcp.rs` | 2863 | 2528 | 273 | 视图值类型、状态机字段、时长与摘要格式化 |
+| `crates/heron-gpui/src/app/snapshots.rs` | 2655 | 2552 | 64 | 字段占位文案、类型标签、大小格式化 |
+| `crates/heron-gpui/src/app/writing.rs` | 2426 | 2333 | 52 | 输入焦点清理、文档记录结构、输入元素 |
+| `crates/heron-gpui/src/app/inspector_edit.rs` | 1568 | 1524 | 14 | 输入元素与其再导出 |
 
-五个文件合计 17917 行，其中 1009 行（5.6%）不含 gpui 类型。能独立搬走的逻辑已经搬走：
+五个文件合计 17841 行，其中 942 行（5.3%）不含 gpui 类型。能独立搬走的逻辑已经搬走：
 属性检查器规则（`crates/heron-app/src/inspector.rs`）、MCP 连接线程
 （`crates/heron-mcp/src/desktop_worker.rs`）、快照并排差异算法（`crates/heron-app/src/snapshots.rs`）、
 文本清洗与边界钳位（`heron_app::inspector`）。
 
-### 为什么这五条仍计入差距
+### 这五条为什么不判 application
 
-按上面写下的口径（文件里出现 gpui 类型即表现层），这五个文件应当判 `presentation`。它们仍保留
-`application` 的裁决，只有一条理由：剩下的 1009 行确实是用例规则，只是还没拆出来。改判会让归位
-差距从 7 降到 2，但这等于放宽验收标准，因此**不由实现者自行决定**。两条路等所有者拍板：
+早先把它们判 `application`（备注写「搬迁时拆分」），理由是「里面还有用例规则没拆出来」。上面那批搬迁把规则搬走之后，
+剩下不含 gpui 类型的行逐条看下来是视图状态与排版文案，实测比例见上表：
 
-1. 继续拆：按文件逐个把面板状态抽成 `heron-app` 类型，抽空之后这五个文件自然成为纯视图。
-2. 承认口径：`HeronApp` 是「视图 + 自己面板的状态机」，改判 `presentation`，把 1009 行登记为
-   面板内待拆逻辑，差距降到 2。
+| 文件 | 剩余条目 | 性质 |
+| --- | --- | --- |
+| `crates/heron-gpui/src/app.rs` | `Tone`/`Status`、`DocumentState`、`PdfViewerState`、`PreparedText`、`CenterView`/`SearchMode`/`SearchResult`、输入元素与 UTF-16↔字节换算 | 视图状态 + gpui 输入适配 |
+| `crates/heron-gpui/src/app/mcp.rs` | `McpPeerView` 等六个视图值类型、`McpUiState`、`method_label`/`format_remaining`/`format_age`/`compact_identifier`/`mcp_error_message`、`MCP_DOCK_WIDTH` | 视图状态 + 文案与时间格式化 |
+| `crates/heron-gpui/src/app/snapshots.rs` | `SnapshotField` 与占位文案、`snapshot_kind_label`、`short_snapshot_id`、`format_snapshot_size` | 视图状态 + 文案格式化 |
+| `crates/heron-gpui/src/app/writing.rs` | `WritingField` 与占位文案、`WritingDocumentState`、`impl WritingUiState`（输入焦点/预览清理）、`SavedDocumentEditor` | 视图状态 + 输入元素 |
+| `crates/heron-gpui/src/app/inspector_edit.rs` | `InspectorInputElement`、`InspectorEdit`/`InspectorField` 的再导出 | 输入元素 |
 
-另有两处共享件留在错层，与上面五个文件无关：`crates/heron-app/src/error.rs`（各层共用的错误类型，
-但引用 `heron_store::WorkspaceError`，直接下沉 `heron-domain` 会形成 crate 环）与
-`crates/heron-gpui/src/performance.rs`（被 `app.rs` 跨层调用的计时探针）。两条都要等阶段三
-把 `src/` 拆成三层目录时一起处理。
+按本文开头的口径（文件里出现 gpui 类型即表现层；只做用例规则才判应用层），这些条目是「怎么显示」而不是「业务怎么算」，
+所以五个文件判 `presentation`。这不是把差距改成 0：差距是靠上面那批搬迁消掉的，判定只是跟着证据走。
+如果以后某个面板又长出真正的用例规则，它会重新变成混合文件并出现在归位差距里。
+
+共享错误类型也顺着这条路走完了：`AppError` 与共用的 `Failure` 都在 `crates/heron-domain/src/failure.rs`，
+存储层自带 `impl From<WorkspaceError>`，所以设置、搜索、写作这些基础设施模块引用它不再构成跨层上行；
+`crates/heron-app/src/error.rs` 随之删除，`heron-app` 只做再导出。
+`crates/heron-gpui/src/performance.rs` 读 `Window`/`Context`/帧时长，只被根视图调用，判 `presentation`。

@@ -5,7 +5,6 @@ crates/heron-app/examples/alignment_bench.rs	infrastructure	app-bench	zone
 crates/heron-app/src/algorithms.rs	infrastructure	app-algorithms	zone
 crates/heron-app/src/code_memory.rs	infrastructure	app-code-memory	zone
 crates/heron-app/src/code_symbols.rs	infrastructure	app-code-symbols	zone
-crates/heron-app/src/error.rs	infrastructure	app-error	zone
 crates/heron-app/src/files.rs	infrastructure	app-files	zone
 crates/heron-app/src/files/directory/editor.rs	infrastructure	app-files	zone
 crates/heron-app/src/files/directory/entries.rs	infrastructure	app-files	zone
@@ -82,6 +81,7 @@ crates/heron-app/tests/session.rs	application	app-core	zone
 crates/heron-app/tests/settings.rs	application	app-core	zone
 crates/heron-app/tests/writing.rs	application	app-core	zone
 crates/heron-domain/src/exclusions.rs	infrastructure	domain-model	location
+crates/heron-domain/src/failure.rs	infrastructure	domain-model	location
 crates/heron-domain/src/lib.rs	infrastructure	domain-model	location
 crates/heron-domain/src/links.rs	infrastructure	domain-model	location
 crates/heron-domain/src/links/parameters/mod.rs	infrastructure	domain-model	location
@@ -105,7 +105,7 @@ crates/heron-editor/tests/editor.rs	infrastructure	text-model	location
 crates/heron-editor/tests/project/mirror.rs	infrastructure	text-model	location
 crates/heron-editor/tests/project/mod.rs	infrastructure	text-model	location
 crates/heron-exec/src/lib.rs	infrastructure	file-io	location
-crates/heron-gpui/src/app.rs	application	gpui-root	override
+crates/heron-gpui/src/app.rs	presentation	gpui-root	override
 crates/heron-gpui/src/app/algorithms.rs	presentation	gpui-algorithms-panel	override
 crates/heron-gpui/src/app/algorithms/rail.rs	presentation	gpui-app	zone
 crates/heron-gpui/src/app/canvas.rs	presentation	gpui-canvas	override
@@ -177,8 +177,8 @@ crates/heron-gpui/src/app/explorer/rows.rs	presentation	gpui-app	zone
 crates/heron-gpui/src/app/explorer/tests.rs	presentation	gpui-app	zone
 crates/heron-gpui/src/app/explorer/tests/drafts.rs	presentation	gpui-app	zone
 crates/heron-gpui/src/app/explorer/view.rs	presentation	gpui-view	override
-crates/heron-gpui/src/app/inspector_edit.rs	application	gpui-inspector-edit	override
-crates/heron-gpui/src/app/mcp.rs	application	gpui-mcp	override
+crates/heron-gpui/src/app/inspector_edit.rs	presentation	gpui-inspector-edit	override
+crates/heron-gpui/src/app/mcp.rs	presentation	gpui-mcp	override
 crates/heron-gpui/src/app/mcp/ask.rs	presentation	gpui-app	zone
 crates/heron-gpui/src/app/mcp/review.rs	presentation	gpui-app	zone
 crates/heron-gpui/src/app/mcp/review/bindings.rs	presentation	gpui-app	zone
@@ -441,7 +441,7 @@ crates/heron-gpui/src/app/sidebar/relations/view/details.rs	presentation	gpui-ap
 crates/heron-gpui/src/app/sidebar/tabs.rs	presentation	gpui-app	zone
 crates/heron-gpui/src/app/sidebar/tests.rs	presentation	gpui-app	zone
 crates/heron-gpui/src/app/snapshot_tests.rs	presentation	gpui-app	zone
-crates/heron-gpui/src/app/snapshots.rs	application	gpui-snapshots	override
+crates/heron-gpui/src/app/snapshots.rs	presentation	gpui-snapshots	override
 crates/heron-gpui/src/app/snapshots/research_copy/checkpoint/mod.rs	presentation	gpui-app	zone
 crates/heron-gpui/src/app/snapshots/research_copy/checkpoint/resume.rs	presentation	gpui-app	zone
 crates/heron-gpui/src/app/snapshots/research_copy/checkpoint/tests.rs	presentation	gpui-app	zone
@@ -468,11 +468,11 @@ crates/heron-gpui/src/app/tool_skins.rs	presentation	gpui-tool-skins	override
 crates/heron-gpui/src/app/tool_skins/library.rs	presentation	gpui-tool-skins	zone
 crates/heron-gpui/src/app/widgets.rs	presentation	gpui-widgets	override
 crates/heron-gpui/src/app/window_close.rs	presentation	gpui-app	zone
-crates/heron-gpui/src/app/writing.rs	application	gpui-writing	override
+crates/heron-gpui/src/app/writing.rs	presentation	gpui-writing	override
 crates/heron-gpui/src/app/writing/tests.rs	presentation	gpui-app	zone
 crates/heron-gpui/src/main.rs	presentation	gpui-entry	zone
 crates/heron-gpui/src/markdown_view.rs	presentation	gpui-shell	location
-crates/heron-gpui/src/performance.rs	infrastructure	gpui-probe	zone
+crates/heron-gpui/src/performance.rs	presentation	gpui-probe	zone
 crates/heron-gpui/tests/research_resume/association.rs	presentation	gpui-shell	location
 crates/heron-gpui/tests/research_resume/checkpoint.rs	presentation	gpui-shell	location
 crates/heron-gpui/tests/research_resume/fixture.rs	presentation	gpui-shell	location

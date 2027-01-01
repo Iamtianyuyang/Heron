@@ -1,5 +1,6 @@
 use super::*;
 use heron_domain::links::{FrameEndpoint, FrameOwner, FrameSide};
+use heron_domain::Failure;
 
 fn commit_block(session: &mut ProjectSession, mut edit: BlockEdit) -> ProjectState {
     let revision = session.state().registry_revision;
@@ -101,7 +102,7 @@ fn custom_ports_bind_rewire_move_delete_and_survive_restart() {
         .unwrap_err();
     assert!(matches!(
         error,
-        AppError::Workspace(WorkspaceError::Validation(ref message))
+        AppError::Workspace(Failure::Validation(ref message))
             if message.contains("wire_custom_ports")
     ));
     assert_eq!(session.registry(), &saved);

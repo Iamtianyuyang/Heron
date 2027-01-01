@@ -1,5 +1,6 @@
 use super::*;
 use crate::CodeAnchor;
+use heron_domain::Failure;
 
 mod paper;
 mod ports;
@@ -151,7 +152,7 @@ fn removing_one_code_block_preserves_nested_ranges_links_and_source() {
     let revision = session.state().registry_revision;
     assert!(matches!(
         session.remove_code_block("inner"),
-        Err(AppError::Workspace(WorkspaceError::Validation(_)))
+        Err(AppError::Workspace(Failure::Validation(_)))
     ));
     assert_eq!(session.state().registry_revision, revision);
     assert_eq!(session.registry().file, before);
@@ -329,7 +330,7 @@ fn no_unverified_stale_or_conflicting_plan_is_published() {
         .unwrap();
     assert!(matches!(
         session.commit_block_edit(conflict),
-        Err(AppError::Workspace(WorkspaceError::StaleRevision { .. }))
+        Err(AppError::Workspace(Failure::StaleRevision { .. }))
     ));
     assert_eq!(session.registry(), &saved);
     session.reload().unwrap();

@@ -1,5 +1,6 @@
 use super::*;
 use heron_domain::links::{CodeAnchor, PageArea, Role, TheoryAnchor, DRAWING_SCHEMA};
+use heron_domain::Failure;
 
 pub(super) fn pair(region_id: &str, link_id: &str) -> (Region, Link) {
     let mut paper = region(region_id, None);
@@ -99,7 +100,7 @@ fn failed_region_link_leaves_no_partial_record_or_history() {
     ] {
         assert!(matches!(
             session.create_region_link(region, link),
-            Err(AppError::Workspace(WorkspaceError::Validation(_)))
+            Err(AppError::Workspace(Failure::Validation(_)))
         ));
         assert_eq!(session.registry(), &saved);
         assert_eq!(session.state(), &saved.state);
@@ -124,7 +125,7 @@ fn stale_region_link_preserves_the_other_writers_changes() {
     let (paper, link) = pair("reg_local", "link_local");
     assert!(matches!(
         session.create_region_link(paper, link),
-        Err(AppError::Workspace(WorkspaceError::StaleRevision { .. }))
+        Err(AppError::Workspace(Failure::StaleRevision { .. }))
     ));
     assert_eq!(session.registry(), &saved);
     session.reload().unwrap();

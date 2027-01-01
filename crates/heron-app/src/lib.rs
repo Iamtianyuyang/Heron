@@ -1,7 +1,6 @@
 pub mod algorithms;
 pub mod code_memory;
 pub mod code_symbols;
-pub mod error;
 pub mod files;
 pub mod inspector;
 pub mod latex;
@@ -35,7 +34,6 @@ pub use code_symbols::{
     has_cbm_source_extension, outline_report_from_memory, CodeSymbol, CodeSymbolKind,
     CodeSymbolLanguage, CodeSymbolReport,
 };
-pub use error::AppError;
 pub use files::{
     list_directory, read_text_file, DirectoryContext, DirectoryCursor, DirectoryListing,
     DirectoryPage, TextDocument, TreeEntry, MAX_TEXT_BYTES,
@@ -43,6 +41,7 @@ pub use files::{
 pub use heron_domain::links::{
     CodeAnchor, FrameEndpoint, FrameOwner, FramePort, FramePortSet, FrameSide, PortBinding,
 };
+pub use heron_domain::AppError;
 pub use heron_store::{
     CollapsedPane, ReadingPairPreference, SidebarLayout, SplitLayout, StrokeMode,
 };

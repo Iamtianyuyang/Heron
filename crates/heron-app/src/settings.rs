@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
-use crate::error::AppError;
+use heron_domain::AppError;
 
 const CONFIG_FILE: &str = "config.json";
 const CONFIG_CORRUPT_PREFIX: &str = "config.json.corrupt-";

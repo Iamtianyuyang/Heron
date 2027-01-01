@@ -294,13 +294,7 @@ CREATE TABLE IF NOT EXISTS workspace_margin_positions (
 );
 "#;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceConflict {
-    pub code: &'static str,
-    pub message: String,
-    pub expected_hash: Option<String>,
-    pub actual_hash: Option<String>,
-}
+pub type WorkspaceConflict = heron_domain::Conflict;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkspaceError {
@@ -331,6 +325,22 @@ impl fmt::Display for WorkspaceError {
 }
 
 impl std::error::Error for WorkspaceError {}
+
+/// 往外只暴露领域层的失败形态：上层不该知道存储实现。
+impl From<WorkspaceError> for heron_domain::Failure {
+    fn from(error: WorkspaceError) -> Self {
+        match error {
+            WorkspaceError::Validation(message) => Self::Validation(message),
+            WorkspaceError::Io(message) => Self::Io(message),
+            WorkspaceError::Database(message) => Self::Database(message),
+            WorkspaceError::Conflict(conflict) => Self::Conflict(conflict),
+            WorkspaceError::StaleRevision { expected, actual } => {
+                Self::StaleRevision { expected, actual }
+            }
+            WorkspaceError::NotFound(message) => Self::NotFound(message),
+        }
+    }
+}
 
 impl From<rusqlite::Error> for WorkspaceError {
     fn from(error: rusqlite::Error) -> Self {
@@ -3455,6 +3465,13 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), WorkspaceError> {
     Ok(())
 }
 
+/// 存储错误转成领域层的应用错误，上层用问号运算符就能直接往上抛。
+impl From<WorkspaceError> for heron_domain::AppError {
+    fn from(error: WorkspaceError) -> Self {
+        Self::Workspace(error.into())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     mod blocks;
@@ -5736,3 +5753,4 @@ mod tests {
         assert_sqlite_integrity(&database);
     }
 }
+
