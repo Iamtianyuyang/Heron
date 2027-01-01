@@ -49,7 +49,11 @@ application	crates/heron-mcp/	inbound-adapter	对外 MCP 服务端（外部 agen
 # ── 表现层：GPUI 窗口、设计系统、渲染 ───────────────────────────────────
 presentation	crates/heron-gpui/	gpui-shell	窗口、视图、设计系统、输入绑定、绘制
 
-# ── 规划中：阶段三会把上面三条粗规则细化为下面的层目录 ────────────────────
-# 迁移完成后，crates/heron-gpui 与 crates/heron-app 会各自拆成
+# ── 最终布局按文件判定，不按目录拆三层子目录 ────────────────────────────
+# 曾经计划把 crates/heron-gpui 与 crates/heron-app 各自拆成
 #   src/presentation/  src/application/  src/infrastructure/
-# 届时把上面 3 条改成 6 条细规则，本文件即最终布局的单一事实来源。
+# 实际改成逐文件判定（architecture/files.tsv）：这两个 crate 里表现层与应用层
+# 是同一份视图状态上的紧耦合代码，按目录硬拆只会引出更多上行依赖。
+# 仍混着应用逻辑的五个面板文件（app.rs、mcp.rs、snapshots.rs、writing.rs、
+# inspector_edit.rs）登记在 files.tsv，拆分方向写在 architecture/README.md。
+# 真到了要拆目录那天，在本文件加细规则，不改上面的判定。
