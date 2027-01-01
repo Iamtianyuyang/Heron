@@ -2,7 +2,7 @@ use super::*;
 use std::collections::HashMap;
 
 /// Compute once per index so narrowing a filter never changes the identity of a row.
-pub(super) fn duplicate_labels<'a>(
+pub(in crate::app) fn duplicate_labels<'a>(
     modules: impl Iterator<Item = (&'a str, &'a str)>,
 ) -> HashMap<String, String> {
     let mut groups: HashMap<&str, Vec<&str>> = HashMap::new();
@@ -51,14 +51,14 @@ impl AlgorithmUiState {
         })
     }
 
-    pub(super) fn reset_list(&mut self) {
+    pub(in crate::app) fn reset_list(&mut self) {
         self.extra_cursor = None;
         self.scroll.scroll_to_top_of_item(0);
     }
 }
 
 impl HeronApp {
-    pub(super) fn toggle_algorithm_unregistered(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::app) fn toggle_algorithm_unregistered(&mut self, cx: &mut Context<Self>) {
         let ui = &mut self.algorithm_ui;
         ui.unregistered_open = !ui.unregistered_open;
         ui.extra_cursor = None;
@@ -76,7 +76,7 @@ impl HeronApp {
         cx.notify();
     }
 
-    pub(super) fn on_module_key(
+    pub(in crate::app) fn on_module_key(
         &mut self,
         event: &gpui::KeyDownEvent,
         window: &mut Window,
