@@ -1,5 +1,5 @@
 use super::{AppError, ProjectSession, ProjectState, Region};
-use crate::snapshots::{read_regular_bytes, resolve_regular_file};
+use crate::files::{read_regular_bytes, resolve_regular_file};
 use heron_domain::links::{PageArea, QuoteAnchor};
 use heron_store::sha256_hex;
 use std::path::{Path, PathBuf};

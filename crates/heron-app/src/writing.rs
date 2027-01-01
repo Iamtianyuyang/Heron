@@ -7,9 +7,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use heron_store::sha256_hex;
 
-use crate::session::ProjectSession;
-use crate::snapshots::is_link_or_reparse;
 use heron_domain::AppError;
+use heron_exec::is_link_or_reparse;
 
 pub const WRITING_DIR: &str = "theory";
 pub const MAX_WRITING_BYTES: usize = 2 * 1024 * 1024;
@@ -65,7 +64,7 @@ impl DraftDocument {
 
 /// Project-scoped pure Markdown drafts directly under `theory/`.
 ///
-/// Capture the session generation with [`WritingContext::from_session`] and
+/// Capture the session generation with `WritingContext::from_session` and
 /// pass the current `ProjectSession::generation()` to every operation so work
 /// from an older project generation is rejected.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,10 +80,6 @@ impl WritingContext {
             root: canonical_root(root)?,
             generation,
         })
-    }
-
-    pub fn from_session(session: &ProjectSession) -> Result<Self, AppError> {
-        Self::new(session.root(), session.generation())
     }
 
     pub fn root(&self) -> &Path {

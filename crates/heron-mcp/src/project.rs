@@ -12,7 +12,7 @@ use heron_domain::parse_project_manifest;
 use heron_pdf::{NormalizedRect, PageText, PdfDocument};
 use serde_json::{json, Map, Value};
 
-use crate::channel::is_link_or_reparse;
+pub(crate) use heron_exec::is_link_or_reparse;
 
 pub const MAX_DOCUMENT_CHUNK: usize = 8_000;
 const MAX_MANIFEST_BYTES: u64 = 1024 * 1024;

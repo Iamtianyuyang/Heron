@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use std::fs::{self, File, Metadata, OpenOptions};
+use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -13,6 +13,7 @@ use crate::crypto::{
     Direction, ExchangeKeyPair, CHANNEL_LIMIT,
 };
 use crate::identity::SigningIdentity;
+use heron_exec::is_link_or_reparse;
 
 pub const WAITING: &str = "Desktop approval required. No material available.";
 const NOT_CONNECTED: &str = "MCP desktop session is not connected";
@@ -1618,18 +1619,6 @@ fn packet_matches_task(packet: &Value, task: &Value) -> bool {
             && task_paper
                 .is_none_or(|paper| group.get("paper").and_then(Value::as_str) == Some(paper))
     })
-}
-
-pub(crate) fn is_link_or_reparse(metadata: &Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    metadata.file_type().is_symlink()
 }
 
 #[cfg(test)]

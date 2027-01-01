@@ -92,6 +92,23 @@ pub fn read_at_most(reader: impl Read, limit: usize) -> std::io::Result<Vec<u8>>
     Ok(bytes)
 }
 
+/// 这个文件系统对象是符号链接或 Windows 重解析点吗。
+///
+/// 项目目录里的链接可以绕过「路径仍在项目根内」的校验，所以凡是把路径当可信输入的地方
+/// （项目根校验、目录列举、快照、MCP 通道）都要先问一句。放在这里是因为它是纯平台查询，
+/// 不依赖任何用例。
+pub fn is_link_or_reparse(metadata: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return true;
+        }
+    }
+    metadata.file_type().is_symlink()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,5 +132,29 @@ mod tests {
         assert_eq!(file_link_count(&file), Some(2));
         let other = File::open(output.path().join("other")).unwrap();
         assert_eq!(file_identity(&other), Some(file_identity(&file).unwrap()));
+    }
+
+    #[test]
+    fn regular_entries_are_not_links() {
+        use std::fs;
+        let output = tempfile::tempdir().unwrap();
+        let file = output.path().join("note.md");
+        fs::write(&file, b"text").unwrap();
+        assert!(!is_link_or_reparse(&fs::symlink_metadata(&file).unwrap()));
+        assert!(!is_link_or_reparse(
+            &fs::symlink_metadata(output.path()).unwrap()
+        ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinks_are_links() {
+        use std::fs;
+        let output = tempfile::tempdir().unwrap();
+        let file = output.path().join("note.md");
+        fs::write(&file, b"text").unwrap();
+        let link = output.path().join("link.md");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert!(is_link_or_reparse(&fs::symlink_metadata(&link).unwrap()));
     }
 }

@@ -1,12 +1,14 @@
 use std::fs;
+use std::fs::File;
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use encoding_rs::{Encoding, UTF_8};
 use heron_domain::paths::relative_path;
 
-use crate::snapshots::resolve_regular_file;
+use heron_domain::paths::decode_relative_path;
 use heron_domain::AppError;
+use heron_exec::{file_link_count, is_link_or_reparse, read_at_most};
 
 mod directory;
 pub use directory::{list_directory, DirectoryContext, DirectoryCursor, DirectoryPage};
@@ -36,7 +38,7 @@ pub struct TextDocument {
 }
 
 fn canonical_root(root: &Path) -> Result<PathBuf, AppError> {
-    if crate::snapshots::is_link_or_reparse(&fs::symlink_metadata(root)?) {
+    if heron_exec::is_link_or_reparse(&fs::symlink_metadata(root)?) {
         return Err(AppError::Validation("项目根目录已重定向。".into()));
     }
     let canonical = fs::canonicalize(root)
@@ -123,4 +125,90 @@ pub(crate) fn decode_text(bytes: &[u8]) -> Result<(String, &'static str), AppErr
     Err(AppError::Validation(
         "文件不是受支持的文本编码（UTF-8、UTF-16 或 GBK）".to_string(),
     ))
+}
+
+pub(crate) fn resolve_regular_file(
+    root: &Path,
+    path: &str,
+) -> Result<(PathBuf, fs::Metadata), AppError> {
+    let decoded = decode_relative_path(path)
+        .ok_or_else(|| AppError::Validation("不安全的项目路径。".to_string()))?;
+    if !decoded
+        .components()
+        .all(|component| matches!(component, Component::Normal(_)))
+    {
+        return Err(AppError::Validation("不安全的项目路径。".to_string()));
+    }
+    let mut current = root.to_path_buf();
+    let components = decoded.components().collect::<Vec<_>>();
+    let (file_name, parents) = components
+        .split_last()
+        .ok_or_else(|| AppError::Validation("不安全的项目路径。".to_string()))?;
+    for component in parents {
+        let Component::Normal(part) = component else {
+            return Err(AppError::Validation("不安全的项目路径。".to_string()));
+        };
+        current.push(part);
+        let metadata = fs::symlink_metadata(&current)
+            .map_err(|error| AppError::Io(format!("无法检查目标父目录：{error}")))?;
+        if is_link_or_reparse(&metadata) || !metadata.is_dir() {
+            return Err(AppError::Validation(
+                "拒绝写入符号链接或重解析点目录。".to_string(),
+            ));
+        }
+        let canonical = fs::canonicalize(&current)
+            .map_err(|error| AppError::Io(format!("无法解析目标父目录：{error}")))?;
+        if canonical != current || !canonical.starts_with(root) {
+            return Err(AppError::Validation(
+                "目标父目录在写入前发生变化。".to_string(),
+            ));
+        }
+    }
+    let Component::Normal(part) = file_name else {
+        return Err(AppError::Validation("不安全的项目路径。".to_string()));
+    };
+    current.push(part);
+    let metadata = fs::symlink_metadata(&current)
+        .map_err(|error| AppError::Io(format!("无法检查目标文件：{error}")))?;
+    if is_link_or_reparse(&metadata) || !metadata.is_file() {
+        return Err(AppError::Validation(
+            "目标文件不是普通文件或已被重定向。".to_string(),
+        ));
+    }
+    let canonical = fs::canonicalize(&current)
+        .map_err(|error| AppError::Io(format!("无法解析目标文件：{error}")))?;
+    if canonical != current
+        || !canonical.starts_with(root)
+        || relative_path(root, &canonical) != path
+    {
+        return Err(AppError::Validation(
+            "目标文件在写入前发生变化。".to_string(),
+        ));
+    }
+    Ok((canonical, metadata))
+}
+
+pub(crate) fn read_regular_bytes(root: &Path, path: &str, limit: u64) -> Result<Vec<u8>, AppError> {
+    resolve_regular_file(root, path)?;
+    let file_path = root.join(
+        decode_relative_path(path)
+            .ok_or_else(|| AppError::Validation("不安全的项目路径。".to_string()))?,
+    );
+    let file = File::open(&file_path)
+        .map_err(|error| AppError::Io(format!("无法读取 {path}：{error}")))?;
+    let metadata = file
+        .metadata()
+        .map_err(|error| AppError::Io(format!("无法读取 {path}：{error}")))?;
+    if !metadata.is_file() || file_link_count(&file) != Some(1) {
+        return Err(AppError::Validation(format!("{path} 不是独立的普通文件。")));
+    }
+    let bytes = read_at_most(file, limit as usize)
+        .map_err(|error| AppError::Io(format!("无法读取 {path}：{error}")))?;
+    if bytes.len() as u64 > limit {
+        return Err(AppError::Validation(format!(
+            "{path} 超过 {} MiB 上限。",
+            limit / (1024 * 1024)
+        )));
+    }
+    Ok(bytes)
 }

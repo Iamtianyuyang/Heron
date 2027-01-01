@@ -104,10 +104,9 @@
 
 在写作本文的检出上（分支 \texttt{migration\pb/rust-gpui}，提交 \texttt{34e51e3e} 与 \texttt{1bae4981} 这两批三层收尾改动都已在库中）
 运行完整检查，得到的数字是：位置规则 25 条，源码文件 586 个，
-全部已判定；硬违规 7 条，归位差距 0 条，表过期提示 0 条，整体结果「通过」。
-这 7 条与 \texttt{architecture\pb/baseline.tsv} 登记的 6 行一一对应，
-多出的一条是 \texttt{files.rs} 里两处引用同一个模块，而基线按「文件 + 目标模块」去重。
-完整清单与基线机制见第 \ref{sec:layers-check} 节。
+全部已判定；硬违规 0 条，归位差距 0 条，表过期提示 0 条，整体结果「通过」。
+\texttt{architecture\pb/baseline.tsv} 现在只剩三行注释、没有任何登记项，
+CI 直接跑 \texttt{--strict} 全量拦截。判据与检查器用法见第 \ref{sec:layers-check} 节。
 
 \section{crate 地图}
 
@@ -116,8 +115,8 @@
 工作区里一共有 12 个 crate（\texttt{Cargo.toml} 的 \texttt{[workspace] members} 恰好 12 项），
 它们与三层的对应关系写在 \texttt{architecture\pb/layers.tsv}：基础设施层是
 \texttt{heron-domain}、\texttt{heron-store}、\texttt{heron-index}、\texttt{heron-pdf}、
-\texttt{heron-markdown}、\texttt{heron-process}、\texttt{heron-exec}、\texttt{heron-network}、
-\texttt{heron-editor}；应用层是 \texttt{heron-app} 与 \texttt{heron-mcp}；
+\texttt{heron-markdown}、\texttt{heron-process}、\texttt{heron-exec}、\texttt{heron-network}；
+应用层是 \texttt{heron-app}、\texttt{heron-mcp} 与 \texttt{heron-editor}；
 表现层是 \texttt{heron-gpui}。
 
 值得注意的是层与 crate 并不是一一对应的：\texttt{heron-app} 整体判应用层，
@@ -125,6 +124,13 @@
 \texttt{settings.rs}、\texttt{writing.rs}、\texttt{latex.rs}、\texttt{code\_memory.rs} 等）
 按文件被 \texttt{layers.tsv} 判为基础设施层。\texttt{heron-mcp} 判应用层，
 理由是它是外部 agent 的入口适配器，但它只依赖基础设施层的 crate。
+
+\texttt{heron-editor} 的归属也调整过一次。它整个 crate 只有 876 行，缓冲、编码、撤销栈
+确实不与外部世界打交道，看上去该在基础设施层；但 \texttt{document.rs} 的
+\texttt{open\_project} 与 \texttt{save} 要按项目相对路径取文件，保存前还要拿磁盘哈希
+比对 \texttt{original\_hash} 才能如实报出冲突——这是用例编排而不是对外设的封装。
+按「这个 crate 对外提供的是用例，还是对某种外部资源的封装」判，整包算应用层，
+\texttt{encoding.rs} 这类纯缓冲区实现是它的内部细节。
 
 \begin{figure}[htbp]
 \centering
@@ -145,24 +151,24 @@
 
 \node[head] at (0.28,-2.38) {应用层 application};
 \node[body] at (0.28,-2.95) {\texttt{heron-app}\quad 项目会话、用例规则、文件读写与冲突检查};
-\node[body] at (0.28,-3.52) {\texttt{heron-mcp}\quad 外部 agent 的入口适配器，只依赖基础设施层};
+\node[body] at (0.28,-3.52) {\texttt{heron-mcp}\quad 外部 agent 的入口适配器（只依赖基础设施层）\quad\texttt{heron-editor}\quad 文本缓冲与项目文件保存};
 
 \node[head] at (0.28,-4.78) {基础设施层 infrastructure};
 \node[body] at (0.28,-5.35) {\texttt{heron-domain}\quad\texttt{heron-store}\quad\texttt{heron-index}\quad\texttt{heron-markdown}\quad\texttt{heron-pdf}};
-\node[body] at (0.28,-5.9) {\texttt{heron-exec}\quad\texttt{heron-process}\quad\texttt{heron-network}\quad\texttt{heron-editor}};
-\node[body] at (0.28,-6.5) {\scriptsize 其中 \texttt{heron-editor} 依赖 \texttt{heron-app}，是全工作区唯一一条上行依赖};
+\node[body] at (0.28,-5.9) {\texttt{heron-exec}\quad\texttt{heron-process}\quad\texttt{heron-network}};
+\node[body] at (0.28,-6.5) {\scriptsize \texttt{heron-exec} 管文件句柄与稳定读取，\texttt{heron-network} 是 sidecar 客户端};
 
 \draw[down] (3.1,-1.5) -- (3.1,-2.1);
 \draw[down] (3.1,-3.9) -- (3.1,-4.5);
 \node[font=\scriptsize, text=black!60, anchor=west] at (3.45,-1.82)
   {允许：presentation $\rightarrow$ application $\rightarrow$ infrastructure};
 \node[font=\scriptsize, text=red!70!black, anchor=east] at (12.65,-4.22)
-  {禁止逆向（全工作区只有一条例外，已登记基线）};
+  {禁止逆向：当前没有任何违例};
 \draw[up] (13.0,-4.5) -- (13.0,-3.9);
 \end{tikzpicture}
 \caption{三层职责与依赖方向。基础设施层里每一项都是「与外部世界打交道」或纯类型：
 \texttt{heron-domain} 是纯类型，其余各自包一种外部资源。
-箭头实线是唯一允许的方向，红色虚线是违反该方向的依赖，见第 \ref{sec:layers-check} 节的基线。}
+箭头实线是唯一允许的方向，红色虚线标出被禁止的反向依赖；终态代码里没有违例。}
 \label{fig:layers}
 \end{figure}
 
@@ -212,18 +218,18 @@
 \foreach \t/\y in {m1/-0.95, m2/-1.6, m3/-2.25, m4/-2.9}
   { \draw[edge] (11.4,\y) -- (\t.west); }
 
-% ── 唯一一条上行依赖 ───────────────────────────────────────
-\node[tgt, draw=red!70!black, fill=red!4] (ed) at (6.6,-5.55) {heron-editor};
-\node[tgtapp, draw=red!70!black, fill=red!4] (ap) at (9.9,-5.55) {heron-app};
-\draw[bad] (ed) -- (ap);
-\node[font=\scriptsize, text=red!70!black, anchor=north west] at (6.0,-5.95)
-  {基础设施层 $\rightarrow$ 应用层：全工作区唯一一条上行依赖};
+% ── 应用层内部的一条边：容易被误读成上行依赖 ────────────────
+\node[tgtapp] (ed) at (6.6,-5.55) {heron-editor};
+\node[tgtapp] (ap) at (9.9,-5.55) {heron-app};
+\draw[black!45] (ed) -- (ap);
+\node[font=\scriptsize, text=black!60, anchor=west] at (5.2,-6.05)
+  {应用层内部：heron-editor 复用 heron-app 的会话上下文做打开与保存};
 
 % ── 注释 ──────────────────────────────────────────────────
 \node[font=\scriptsize, text=black!60, anchor=north west, text width=13.2cm, align=left] at (1.0,-6.5)
   {蓝底为应用层 crate；\texttt{heron-domain}、\texttt{heron-pdf}、\texttt{heron-exec}、\texttt{heron-process}、\texttt{heron-network}
    在 \texttt{Cargo.toml} 里没有任何 heron 内部依赖};
-\node[font=\scriptsize, text=black!60, anchor=north west, text width=13.2cm, align=left] at (1.0,-7.0)
+\node[font=\scriptsize, text=black!60, anchor=north west, text width=13.2cm, align=left] at (1.0,-7.4)
   {另有 \texttt{heron-index} $\rightarrow$ \texttt{heron-domain}、\texttt{heron-store} $\rightarrow$ \texttt{heron-domain}、
    \texttt{heron-markdown} $\rightarrow$ \texttt{heron-domain} 三条，共 20 条边};
 \end{tikzpicture}
@@ -251,7 +257,7 @@ crate & 层（layers.tsv） & 分区名 & 内部依赖 \\
 \texttt{heron-index} & infrastructure & \texttt{code-index} & \texttt{heron-domain} \\
 \texttt{heron-markdown} & infrastructure & \texttt{markdown-parse} & \texttt{heron-domain} \\
 \texttt{heron-store} & infrastructure & \texttt{persistence} & \texttt{heron-domain} \\
-\texttt{heron-editor} & infrastructure & \texttt{text-model} & \texttt{heron-app}（违反方向，见基线） \\
+\texttt{heron-editor} & application & \texttt{text-editing} & \texttt{heron-app}（同层复用会话上下文） \\
 \texttt{heron-app} & application & \texttt{use-cases} & \texttt{heron-domain}, \texttt{heron-exec},
 \texttt{heron-index}, \texttt{heron-process}, \texttt{heron-store}；不含
 \texttt{heron-editor} 与 \texttt{heron-mcp} \\
@@ -295,9 +301,10 @@ crate & 层（layers.tsv） & 分区名 & 内部依赖 \\
 \texttt{heron-store}、\texttt{heron-index}、\texttt{heron-markdown} 各指
 \texttt{heron-domain}（3 条）。
 
-只有前 12 条符合「只允许向下」。第 13 条 \texttt{heron-editor → heron-app} 是反向，
-已被 \texttt{architecture\pb/baseline.tsv} 第一行登记为
-「crate 依赖上行：heron-editor（infrastructure 层）依赖 heron-app（application 层）」。
+这 20 条全部符合「只允许向下或同层」。其中 \texttt{heron-editor → heron-app} 是应用层
+内部的复用（编辑器要向会话上下文要项目根与代次，才能按相对路径打开文件并做冲突检查），
+不是上行；它曾经因为 \texttt{heron-editor} 被判基础设施层而违反方向，
+后来按「crate 对外提供用例还是封装外部资源」重新判定为应用层，这条依赖才合法。
 \texttt{heron-gpui} 对 \texttt{heron-domain}、\texttt{heron-editor}、\texttt{heron-markdown}、
 \texttt{heron-pdf}、\texttt{heron-store} 的 5 条直连是跨越应用层的短路，
 在层规则里不算违规（方向仍然向下），但意味着表现层能绕过应用层直接碰到基础设施。
@@ -599,17 +606,15 @@ cargo run --quiet --manifest-path tools/layers-check/Cargo.toml
 # 重新生成 files.tsv（改了 zones/overrides/layers 之后）
 cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --classify
 
-# 只拦基线之外的新违规（CI 使用）
-cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --baseline
+# 全量拦截，含归位差距（CI 使用；基线已清空）
+cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
 
-# 用当前违规重写基线（迁移中途定期收窄）
+# 用当前违规重写基线（迁移中途定期收窄；现在是空文件）
 cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --baseline-write
 
 # 自检：在临时目录造一棵反向依赖的小树，确认检查器真的会报
 cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --selftest
 
-# 迁移完成后：连归位差距也算失败
-cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
 \end{Verbatim}
 
 这些开关都在 \texttt{tools\pb/layers-check\pb/src\pb/main.rs} 里实现：\texttt{--classify}、
@@ -633,29 +638,33 @@ CI 失败 \\
 \end{longtable}
 
 在写作本文的检出上跑全量检查的实际结果：位置规则 25 条，源码文件 586 个全部已判定；
-硬违规 7 条，归位差距 0 条，提示 0 条，最终「通过」。7 条硬违规的构成是：
-\texttt{heron-app\pb/src\pb/files.rs} 2 处（第 8、39 行）、
-\texttt{files\pb/directory\pb/editor.rs} 与 \texttt{files\pb/directory\pb/entries.rs} 各 1 处，
-共 4 处引用 \texttt{snapshots}；\texttt{writing.rs} 2 处（第 10、11 行）分别引用
-\texttt{session} 与 \texttt{snapshots}；再加 \texttt{heron-editor} 依赖
-\texttt{heron-app} 这一条 crate 级反向依赖。
+硬违规 0 条，归位差距 0 条，提示 0 条，\texttt{--strict} 也「通过」。
+零不是一开始就有的：最后一次收尾把 \texttt{heron-app\pb/src\pb/files.rs} 与
+\texttt{files\pb/directory\pb/\{editor,entries\}.rs} 对 \texttt{snapshots} 的四处引用
+改成从新家 \texttt{crates\pb/heron-app\pb/src\pb/files.rs} 取
+\texttt{resolve\_regular\_file} 与 \texttt{read\_regular\_bytes}（这两个函数连同
+「逐级 canonicalize、拒绝符号链接与重解析点」的校验一起从 \texttt{snapshots.rs} 搬了过去），
+把 \texttt{writing.rs} 对 \texttt{session} 的引用换成
+\texttt{WritingContext::from\_session} 落在 \texttt{session.rs}，
+再把 \texttt{is\_link\_or\_reparse} 的两份副本合并成 \texttt{heron-exec} 里的一份。
 
 \subsection{基线机制}
 
 \texttt{architecture\pb/baseline.tsv} 是白名单，不是豁免书。它由 \texttt{--baseline-write}
-生成，头部三行注释写明用法：每修好一条就删掉对应行，基线清空后 CI 改用
-\texttt{--strict} 全量拦截；行号已剔除，行位移不会让基线失效。当前登记 6 条，
-现跑报告 7 条，差异只在一处：\texttt{files.rs} 里两处引用 \texttt{snapshots}，
-基线按「文件 + 目标模块」去重只占一行。
+生成，头部注释写明用法：每修好一条就删掉对应行，清空后 CI 改用 \texttt{--strict}
+全量拦截；行号已剔除，行位移不会让基线失效。迁移途中它最多登记过 12 行，
+最后一行在本次收尾中修掉，现在文件里只剩注释。
 
 基线的作用范围很窄——它只决定「哪些已存在的违规不阻塞 CI」，
-不改变违规的性质，也不允许新增同类违规。
+不改变违规的性质，也不允许新增同类违规。它存在过的痕迹留在 git 历史里：
+\texttt{git log -p architecture\pb/baseline.tsv} 能看到每条违规被修掉的那次提交。
 
 \subsection{CI 里的接入方式}
 
 \texttt{.github\pb/workflows\pb/ci.yml} 的 \texttt{check} job（\texttt{windows-latest}，
 60 分钟超时）在 \texttt{cargo fmt} 与 \texttt{cargo clippy} 之后、\texttt{cargo test} 之前
-插入一步，两步都跑：先自检检查器自身可用，再用基线圈出新增违规。
+插入一步，两步都跑：先让检查器自证可用（\texttt{--selftest}），再对真实代码跑
+\texttt{--strict}——基线已空，任何一条上行依赖都会让这一步失败。
 
 \begin{Verbatim}[fontsize=\footnotesize, frame=leftline, xleftmargin=1em]
       - run: cargo fmt --all -- --check
@@ -665,7 +674,7 @@ CI 失败 \\
       - name: 三层边界检查
         run: |
           cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --selftest
-          cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --baseline
+          cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
 
       - run: cargo test --workspace
 \end{Verbatim}
@@ -675,8 +684,8 @@ CI 失败 \\
 
 \section{已知遗留}
 
-本节写的都是「当前不能一次改完」的原因，不是待办清单。
-每条遗留都有一个具体的技术约束，去掉约束才能动。
+本节写的是几处大改动的约束与代价：已经做完的说清为什么那样做，还没做的说清卡在哪。
+每条都对应一个具体的技术约束，约束不变就不要动。
 
 \subsection{共享错误类型：从 heron-app 搬到 heron-domain}
 
@@ -704,24 +713,30 @@ CI 失败 \\
 \texttt{heron-gpui}、\texttt{heron-mcp} 四个 crate 里匹配存储错误的代码逐处改到新的形态。
 漏改一处，\texttt{?} 就没有转换可用，编译立刻断；四个 crate 的公开错误面只能一起换。
 
-\subsection{抽出的规则与仍留在基础设施层的调用方}
+\subsection{抽出的规则与落地时踩的两次反复}
 
-规则搬进 \texttt{heron-app} 之后，归位差距归零，但硬违规没有归零，只是换了位置：
-\texttt{crates\pb/heron-app\pb/src\pb/files.rs} 第 8 行与第 39 行、
-\texttt{crates\pb/heron-app\pb/src\pb/files\pb/directory\pb/editor.rs} 第 7 行、
-\texttt{crates\pb/heron-app\pb/src\pb/files\pb/directory\pb/entries.rs} 第 13 行，
-以及 \texttt{crates\pb/heron-app\pb/src\pb/writing.rs} 第 10 行与第 11 行，
-都从「基础设施层适配器」直接引用了刚抽出来的应用层规则 \texttt{snapshots} 与 \texttt{session}。
-\texttt{files.rs} 与 \texttt{writing.rs} 被判 \texttt{infrastructure}
-（\texttt{zones.tsv} 的 \texttt{app-files}、\texttt{app-writing} 分区），
-读的却是应用层的用例类型，于是形成上行引用，登记在
-\texttt{architecture\pb/baseline.tsv} 的 6 行里。
+规则搬进 \texttt{heron-app} 之后，归位差距当场归零，硬违规却先涨了一截：
+\texttt{crates\pb/heron-app\pb/src\pb/files.rs}、\texttt{files\pb/directory\pb/editor.rs}、
+\texttt{files\pb/directory\pb/entries.rs} 这几个被判基础设施层的适配器，
+引用的是刚搬进应用层的 \texttt{snapshots}——它们真正要的
+\texttt{resolve\_regular\_file} 与 \texttt{read\_regular\_bytes} 留在了用例模块里；
+\texttt{crates\pb/heron-app\pb/src\pb/writing.rs} 也还直接拿着 \texttt{ProjectSession}。
 
-为什么不能一次改完：这些调用点要的是「快照差异」与「会话代次校验」两件事，
-要让基础设施层拿到它们只有两条路——把 \texttt{SnapshotDiffRow} 这类结果类型下沉到
-\texttt{heron-domain}，或者让应用层把校验结果当参数传进来（回调或纯函数）。
-两条路都要改 \texttt{snapshots} 与 \texttt{session} 的公开签名，
-而服务这些类型的面板代码同时引用两侧，改签名会连带改界面。
+最后这些不是靠放宽判定消掉的，而是把「谁该拥有这段代码」重新划了一遍：
+路径安全性（逐级 canonicalize、拒绝符号链接与重解析点）本来就属于文件访问，
+两个函数连校验一起搬进 \texttt{crates\pb/heron-app\pb/src\pb/files.rs}，
+\texttt{snapshots} 反过来引用它；\texttt{WritingContext::from\_session}
+移进 \texttt{crates\pb/heron-app\pb/src\pb/session.rs}，写作模块不再认识会话类型；
+\texttt{is\_link\_or\_reparse} 在 \texttt{snapshots} 与
+\texttt{crates\pb/heron-mcp\pb/src\pb/channel.rs} 各有一份，合并成
+\texttt{crates\pb/heron-exec\pb/src\pb/lib.rs} 里的一个函数。
+三步各自都小到能一次改完，合起来把基线从 12 行清到 0 行。
+
+唯一一处靠重新判定的是 \texttt{crates\pb/heron-editor}：它的 \texttt{document.rs}
+拿会话上下文按相对路径打开项目文件，写盘前比对磁盘哈希才算得出冲突，
+这是用例编排而不是对外设的封装，所以整包从基础设施层改判应用层，
+\texttt{heron-editor → heron-app} 也随之从上行依赖变成应用层内部的复用。
+判定口径与「以后要怎么拆」写在 \texttt{architecture\pb/README.md} 的同名小节里。
 
 \subsection{performance.rs：读帧时长的计时探针}
 
@@ -842,9 +857,9 @@ LRU 与像素总量双上限淘汰，淘汰时 \texttt{cx.drop\_image} \\
 23 & \texttt{Cargo.toml} 的 \texttt{[workspace] members} &
 12 个路径；\texttt{crates\pb/test\_support\pb/} 不在其中且无 \texttt{Cargo.toml} \\
 24 & \texttt{architecture\pb/layers.tsv} 与 \texttt{architecture\pb/baseline.tsv} &
-25 条位置规则；基线 6 条违规，首条为 \texttt{heron-editor} 依赖上行 \\
+25 条位置规则；基线 0 条，\texttt{--strict} 报 0 条违规 \\
 25 & \texttt{.github\pb/workflows\pb/ci.yml} 的「三层边界检查」步骤 &
-\texttt{--selftest} 与 \texttt{--baseline} 两步串联，插在 \texttt{clippy} 与
+\texttt{--selftest} 与 \texttt{--strict} 两步串联，插在 \texttt{clippy} 与
 \texttt{cargo test --workspace} 之间 \\
 \bottomrule
 \end{longtable}

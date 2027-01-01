@@ -1,8 +1,9 @@
 use super::{AppError, Database, ProjectSession, ProjectState, ReadingState};
 use crate::snapshots::{
-    is_link_or_reparse, load_project_manifest, local_copy_parent, project_snapshot,
-    ProjectSnapshot, SnapshotContext, LOCAL_COPY_DIR,
+    load_project_manifest, local_copy_parent, project_snapshot, ProjectSnapshot, SnapshotContext,
+    LOCAL_COPY_DIR,
 };
+use heron_exec::is_link_or_reparse;
 use heron_store::workcopy::snapshot::{self, research_copy};
 use std::fs;
 use std::path::{Path, PathBuf};

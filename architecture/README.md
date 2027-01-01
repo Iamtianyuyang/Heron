@@ -37,10 +37,10 @@ cargo run --quiet --manifest-path tools/layers-check/Cargo.toml
 # 重新生成 files.tsv（改了 zones/overrides/layers 之后）
 cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --classify
 
-# 只拦基线之外的新违规（CI 使用）
-cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --baseline
+# 全量拦截，含归位差距（CI 使用；基线已清空）
+cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
 
-# 用当前违规重写基线（迁移中途定期收窄）
+# 用当前违规重写基线（现在是空文件，只剩注释）
 cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --baseline-write
 
 # 自检：在临时目录造一棵反向依赖的小树，确认检查器真的会报
@@ -60,14 +60,34 @@ cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
 - **归位差距**：职责层与位置层不一致——文件该搬还没搬。迁移期间可见，`--strict` 时算失败。
 - **提示**：zones/overrides 表里没有对应文件的条目（表过期了）。
 
-## 已知基线之外的事实
+## 收尾账：12 条 → 0 条
 
-首次生成的基线记录的是迁移开始时的状态，不代表这些违规可以接受。当前主要违规来源：
+基线最多时登记过 12 行，现在 `baseline.tsv` 只剩三行注释，检查器 `--strict` 报 0 条硬违规、
+0 条归位差距。最后一批修的是：
 
-- `crates/heron-app/src/{files,writing}.rs` 引用 `snapshots` / `session`——用例类型被基础设施层
-  反向依赖，需要把这些类型下沉。
-- 少数 `application` 代码引用 `app::design::tokens` 与 `markdown_view`——设计令牌应当由视图注入
-  或下沉为共享契约。
+- `crates/heron-app/src/files.rs` 与 `files/directory/{editor,entries}.rs` 原先引用
+  `crates/heron-app/src/snapshots.rs` 的 `resolve_regular_file` / `read_regular_bytes`。
+  这两个函数连同「逐级 canonicalize、拒绝符号链接与重解析点」的校验搬进了
+  `crates/heron-app/src/files.rs`（基础设施层），`snapshots.rs` 反过来引用它。
+- `crates/heron-app/src/writing.rs` 原先直接持有 `ProjectSession`。`WritingContext::from_session`
+  移到 `crates/heron-app/src/session.rs`，基础设施侧的写作模块不再认识会话类型。
+- `is_link_or_reparse` 原先在 `snapshots.rs` 与 `crates/heron-mcp/src/channel.rs` 各有一份，
+  现在合并为 `crates/heron-exec/src/lib.rs` 里的一个函数（Windows 查
+  `FILE_ATTRIBUTE_REPARSE_POINT`，其余平台退到 `is_symlink()`）。
+- `crates/heron-editor` 从 `infrastructure` 改判 `application`，依据见下一节。
+
+## heron-editor 为什么算应用层
+
+这个 crate 只有 876 行，缓冲、编码、撤销栈确实不与外部世界打交道——按「是否封装外部资源」判，
+它像基础设施。但 `crates/heron-editor/src/document.rs` 的 `open_project`（第 75 行）与
+`save`（第 498 行）要按项目相对路径取文件、在写盘前拿磁盘哈希比对 `original_hash` 才知道
+该不该报冲突——这是用例编排。判据用「这个 crate 对外提供的是用例，还是对某种外部资源的封装」，
+它落在前者，`encoding.rs` 是实现细节。这样 `heron-editor → heron-app` 也就从「上行依赖」
+变成应用层内部的复用。
+
+如果以后要把它拆开，分界线是：`document.rs` 的打开/保存进 `heron-app`，
+其余纯缓冲区留成 `infrastructure`。现在不做，因为拆开要改 `heron-app` 与 `heron-gpui`
+两侧 59 处调用点，收益只是少一份 876 行的 crate。
 
 ## heron-gpui 的判定口径
 

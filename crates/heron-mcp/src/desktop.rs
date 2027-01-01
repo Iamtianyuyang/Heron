@@ -2,12 +2,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
+use heron_exec::is_link_or_reparse;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use crate::channel::{
-    file_matches, folder_identity, is_link_or_reparse, job_valid, read_frame, utf16_len, FileId,
-};
+use crate::channel::{file_matches, folder_identity, job_valid, read_frame, utf16_len, FileId};
 use crate::crypto::{
     b64_decode, channel_id, display_path, now_ms, random_uuid_v4, sha256_hex,
     validate_exchange_point, validate_spki_point, verify_spki_fixed, ChannelKeys, Direction,

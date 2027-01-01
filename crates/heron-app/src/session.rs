@@ -18,6 +18,7 @@ use heron_store::{
 
 use crate::files::{self, DirectoryListing, TextDocument};
 use crate::project_lock::ProjectLock;
+use crate::writing::WritingContext;
 use heron_domain::AppError;
 
 mod annotations;
@@ -676,6 +677,13 @@ fn insert_sorted<T>(
         .binary_search_by(|item| compare(item, &value))
         .unwrap_or_else(|index| index);
     items.insert(index, value);
+}
+
+impl WritingContext {
+    /// 用当前会话的项目根与代次建一个写作上下文。
+    pub fn from_session(session: &ProjectSession) -> Result<Self, AppError> {
+        Self::new(session.root(), session.generation())
+    }
 }
 
 #[cfg(test)]

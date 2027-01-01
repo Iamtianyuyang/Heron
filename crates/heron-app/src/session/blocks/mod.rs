@@ -3,7 +3,7 @@ use super::{
     compare_code_blocks, compare_links, insert_sorted, upsert_sorted, AppError, CodeBlock, Link,
     ProjectSession, ProjectState, Region,
 };
-use crate::{snapshots::read_regular_bytes, CodeAnchor, MAX_TEXT_BYTES};
+use crate::{files::read_regular_bytes, CodeAnchor, MAX_TEXT_BYTES};
 use heron_domain::links::{PageArea, PortBinding, Review, Role, Source, TheoryAnchor};
 use heron_store::sha256_hex;
 use std::path::PathBuf;

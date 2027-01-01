@@ -1,9 +1,4 @@
 # 已知三层违规基线（由 tools/layers-check --baseline-write 生成）
 # 每修好一条就删掉对应行；基线清空后 CI 改用 --strict 全量拦截。
 # 行号已剔除，行位移不会让基线失效。
-crate 依赖上行：heron-editor（infrastructure 层）依赖 heron-app（application 层），见 crates/heron-editor/Cargo.toml [dependencies]
-上行依赖 crates/heron-app/src/files.rs: infrastructure 层引用 application 层 `snapshots`（crates/heron-app/src/snapshots.rs）
-上行依赖 crates/heron-app/src/files/directory/editor.rs: infrastructure 层引用 application 层 `snapshots`（crates/heron-app/src/snapshots.rs）
-上行依赖 crates/heron-app/src/files/directory/entries.rs: infrastructure 层引用 application 层 `snapshots`（crates/heron-app/src/snapshots.rs）
-上行依赖 crates/heron-app/src/writing.rs: infrastructure 层引用 application 层 `session`（crates/heron-app/src/session.rs）
-上行依赖 crates/heron-app/src/writing.rs: infrastructure 层引用 application 层 `snapshots`（crates/heron-app/src/snapshots.rs）
+

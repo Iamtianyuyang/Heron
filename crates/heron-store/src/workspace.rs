@@ -5753,4 +5753,3 @@ mod tests {
         assert_sqlite_integrity(&database);
     }
 }
-

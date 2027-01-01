@@ -1,10 +1,9 @@
 use std::fs::File;
 use std::path::PathBuf;
 
-use heron_exec::{file_identity, file_link_count};
+use heron_exec::{file_identity, file_link_count, is_link_or_reparse};
 
 use super::{checked_location, AppError, DirectoryContext};
-use crate::snapshots::is_link_or_reparse;
 
 impl DirectoryContext {
     pub fn open_editor_file(&self, relative: &str) -> Result<(PathBuf, File), AppError> {

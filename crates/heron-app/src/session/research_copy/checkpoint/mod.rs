@@ -1,7 +1,7 @@
 use super::{snapshot, AppError, ProjectSession, ResearchCopyContext};
+use crate::files::read_regular_bytes;
 use crate::files::MAX_TEXT_BYTES;
 use crate::session::blocks::selection::block_text;
-use crate::snapshots::read_regular_bytes;
 pub use checkpoint::ResearchCheckpoint;
 use heron_domain::links::{CodeAnchor, LinksFile, PageArea, Review};
 use heron_store::sha256_hex;

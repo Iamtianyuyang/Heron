@@ -7,18 +7,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use heron_domain::{decode_relative_path, parse_project_manifest, relative_path, ProjectManifest};
-use heron_exec::{file_link_count, read_at_most};
+use heron_domain::{decode_relative_path, parse_project_manifest, ProjectManifest};
+use heron_exec::{file_link_count, is_link_or_reparse, read_at_most};
 use heron_store::{
     project_git_state, sha256_hex,
     workcopy::snapshot::{self, Snapshot},
     ProjectGitState,
 };
 
+use crate::files::{read_regular_bytes, resolve_regular_file};
 use crate::session::ProjectSession;
 use heron_domain::AppError;
 
@@ -796,104 +797,6 @@ fn is_rollback_source(manifest: &ProjectManifest, path: &str) -> bool {
             .any(|prefix| lower.starts_with(prefix))
         && ALLOWED_SOURCE_EXTENSIONS.contains(&extension(path).as_str())
         && decode_relative_path(path).is_some()
-}
-
-pub(crate) fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    metadata.file_type().is_symlink()
-}
-
-pub(crate) fn resolve_regular_file(
-    root: &Path,
-    path: &str,
-) -> Result<(PathBuf, fs::Metadata), AppError> {
-    let decoded = decode_relative_path(path)
-        .ok_or_else(|| AppError::Validation("不安全的项目路径。".to_string()))?;
-    if !decoded
-        .components()
-        .all(|component| matches!(component, Component::Normal(_)))
-    {
-        return Err(AppError::Validation("不安全的项目路径。".to_string()));
-    }
-    let mut current = root.to_path_buf();
-    let components = decoded.components().collect::<Vec<_>>();
-    let (file_name, parents) = components
-        .split_last()
-        .ok_or_else(|| AppError::Validation("不安全的项目路径。".to_string()))?;
-    for component in parents {
-        let Component::Normal(part) = component else {
-            return Err(AppError::Validation("不安全的项目路径。".to_string()));
-        };
-        current.push(part);
-        let metadata = fs::symlink_metadata(&current)
-            .map_err(|error| AppError::Io(format!("无法检查目标父目录：{error}")))?;
-        if is_link_or_reparse(&metadata) || !metadata.is_dir() {
-            return Err(AppError::Validation(
-                "拒绝写入符号链接或重解析点目录。".to_string(),
-            ));
-        }
-        let canonical = fs::canonicalize(&current)
-            .map_err(|error| AppError::Io(format!("无法解析目标父目录：{error}")))?;
-        if canonical != current || !canonical.starts_with(root) {
-            return Err(AppError::Validation(
-                "目标父目录在写入前发生变化。".to_string(),
-            ));
-        }
-    }
-    let Component::Normal(part) = file_name else {
-        return Err(AppError::Validation("不安全的项目路径。".to_string()));
-    };
-    current.push(part);
-    let metadata = fs::symlink_metadata(&current)
-        .map_err(|error| AppError::Io(format!("无法检查目标文件：{error}")))?;
-    if is_link_or_reparse(&metadata) || !metadata.is_file() {
-        return Err(AppError::Validation(
-            "目标文件不是普通文件或已被重定向。".to_string(),
-        ));
-    }
-    let canonical = fs::canonicalize(&current)
-        .map_err(|error| AppError::Io(format!("无法解析目标文件：{error}")))?;
-    if canonical != current
-        || !canonical.starts_with(root)
-        || relative_path(root, &canonical) != path
-    {
-        return Err(AppError::Validation(
-            "目标文件在写入前发生变化。".to_string(),
-        ));
-    }
-    Ok((canonical, metadata))
-}
-
-pub(crate) fn read_regular_bytes(root: &Path, path: &str, limit: u64) -> Result<Vec<u8>, AppError> {
-    resolve_regular_file(root, path)?;
-    let file_path = root.join(
-        decode_relative_path(path)
-            .ok_or_else(|| AppError::Validation("不安全的项目路径。".to_string()))?,
-    );
-    let file = File::open(&file_path)
-        .map_err(|error| AppError::Io(format!("无法读取 {path}：{error}")))?;
-    let metadata = file
-        .metadata()
-        .map_err(|error| AppError::Io(format!("无法读取 {path}：{error}")))?;
-    if !metadata.is_file() || file_link_count(&file) != Some(1) {
-        return Err(AppError::Validation(format!("{path} 不是独立的普通文件。")));
-    }
-    let bytes = read_at_most(file, limit as usize)
-        .map_err(|error| AppError::Io(format!("无法读取 {path}：{error}")))?;
-    if bytes.len() as u64 > limit {
-        return Err(AppError::Validation(format!(
-            "{path} 超过 {} MiB 上限。",
-            limit / (1024 * 1024)
-        )));
-    }
-    Ok(bytes)
 }
 
 fn decode_restorable_text(bytes: &[u8], path: &str) -> Result<String, AppError> {
