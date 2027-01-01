@@ -20,7 +20,7 @@
 
 ```bash
 # 1) 生成 fixture（可重复，字节一致）
-bash tools/perf/make_fixture.sh /tmp/heron-perf-fixture docs/build/heron-architecture-zh.pdf
+bash tools/perf/make_fixture.sh /tmp/heron-perf-fixture <任意 PDF 的路径>
 
 # 2) 在当前检出上量
 cargo run -q --release --manifest-path tools/perf-check/Cargo.toml -- /tmp/heron-perf-fixture 3

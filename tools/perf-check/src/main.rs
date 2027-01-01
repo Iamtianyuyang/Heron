@@ -1,7 +1,7 @@
 //! 性能基线：在同一个可重复 fixture 上量四个动作的真实耗时。
 //!
 //! 用法（Git Bash，在仓库根）：
-//!     bash tools/perf/make_fixture.sh /tmp/heron-perf-fixture docs/build/heron-architecture-zh.pdf
+//!     bash tools/perf/make_fixture.sh /tmp/heron-perf-fixture <any-pdf>
 //!     cargo run -q --release --manifest-path tools/perf-check/Cargo.toml -- /tmp/heron-perf-fixture 3
 //!
 //! 每个动作跑 `runs` 次（默认 3），打印每次耗时与中位数。测量口径与局限见 docs/perf.md。

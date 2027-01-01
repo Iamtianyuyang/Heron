@@ -1,5 +1,4 @@
 @AGENTS.md
-@LESSONS.md
 
 ## Boundary
 
