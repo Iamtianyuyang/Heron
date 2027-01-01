@@ -591,6 +591,51 @@ MCP 连接线程（原来混在面板里） &
 其二，\texttt{normalize\_path} 只在比较时使用，注释里明确写了「不要拿去打开文件——
 磁盘上的大小写和分隔符必须保持原样」，这是把「规则」和「落地」分开的例子。
 
+\subsection{精简账：死代码、重复实现、未使用依赖}
+
+迁移收尾时要回答的是「该删的都删了吗」，不是「代码变短了吗」。
+三条扫描各自的口径与命中的结果：
+
+\begin{center}
+\small
+\begin{tabular}{@{}p{0.16\linewidth}p{0.38\linewidth}p{0.09\linewidth}p{0.29\linewidth}@{}}
+\toprule
+类别 & 口径 & 命中 & 处置 \\
+\midrule
+死代码 & \texttt{cargo clippy --workspace --all-targets} 的 \texttt{dead\_code}
+与未使用项全开 & 0 & 无需删除 \\
+重复实现 & 去掉缩进与注释后按函数体逐字比对，排除 \texttt{target/}
+与 \texttt{\#[cfg(test)]} & 7 组 & 合并 3 组，保留 4 组 \\
+未使用依赖 & 依赖名不出现在本 crate 任何 \texttt{.rs} 里
+（\texttt{derive} 属性算使用） & 0 & 无需删除 \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+三组合并的落点：\texttt{request\_layout} 在六个面板里各抄了一份同样的五行动作，
+抽成 \texttt{crates\pb/heron-gpui\pb/src\pb/app\pb/design\pb/layout.rs} 的
+\texttt{single\_line\_row}；\texttt{accept\_generation} 在快照与写作两处各一份，
+落进 \texttt{crates\pb/heron-app\pb/src\pb/error.rs}（后来错误类型下沉到
+\texttt{heron-domain}，它也跟着搬进 \texttt{failure.rs}）；
+\texttt{is\_link\_or\_reparse} 在 \texttt{snapshots} 与 \texttt{heron-mcp}
+各一份，合进 \texttt{crates\pb/heron-exec\pb/src\pb/lib.rs}，并补了两条测试
+（普通文件不算链接、符号链接算）。
+
+有一点值得记下来：\texttt{single\_line\_row} 抽完后，四个被判 \texttt{application} 的
+文件反而把它改回内联，只留 \texttt{algorithms.rs} 与 \texttt{code\_outline.rs} 两处在用。
+原因是 \texttt{design/} 属于表现层，四个应用层文件直接调它会新增四条上行依赖——
+为了消五行的重复去踩一条边界，不划算，所以宁可留四份形状相同的五行代码。
+
+四组保留的重复各有理由：\texttt{margin\_position} 的两处是对两张不同表的结构体字面量，
+字段恰好同名；\texttt{limit\_label} 的一份在 \texttt{heron-index}、一份在
+\texttt{heron-store}，字面相同但各自贴着自己的错误类型；
+\texttt{painted} 与 \texttt{text\_screen\_rect} 只是形状相同，语义完全不同。
+
+每一步改完都跑了 \texttt{cargo test --workspace} 与 \texttt{cargo clippy}
+\texttt{--workspace --all-targets -- -D warnings}，合并前后都是 0 告警、0 失败；
+现在 \texttt{crates/} 下 573 个 \texttt{.rs}、207411 行——净行数被同期补的测试抵消，
+所以这份账按条目记，不按行数记。
+
 \section{边界规则与执行方式}
 \label{sec:layers-check}
 
