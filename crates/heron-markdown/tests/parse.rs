@@ -8,7 +8,7 @@ use heron_markdown::{
 
 fn fixture(name: &str) -> String {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    fs::read_to_string(root.join("fixtures/docs-project/theory").join(name)).unwrap()
+    fs::read_to_string(root.join("tests/fixtures/docs-project/theory").join(name)).unwrap()
 }
 
 #[test]

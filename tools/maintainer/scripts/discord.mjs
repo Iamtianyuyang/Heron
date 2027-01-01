@@ -1,15 +1,15 @@
 #!/usr/bin/env node
 // Discord integration for the Heron Steward.
 //
-// The bot token is read from DISCORD_BOT_TOKEN or maintainer/.env (gitignored).
+// The bot token is read from DISCORD_BOT_TOKEN or tools/maintainer/.env (gitignored).
 // The guild is read from DISCORD_GUILD_ID or --guild.
 //
 // Usage:
-//   node maintainer/scripts/discord.mjs channels
-//   node maintainer/scripts/discord.mjs scan [--guild ID] [--lookback-hours 72] [--json out]
-//   node maintainer/scripts/discord.mjs mark --scan tmp/maintainer/discord-....json
-//   node maintainer/scripts/discord.mjs reply --channel ID --message ID --user ID --text "..." [--dry-run]
-//   node maintainer/scripts/discord.mjs self-test
+//   node tools/maintainer/scripts/discord.mjs channels
+//   node tools/maintainer/scripts/discord.mjs scan [--guild ID] [--lookback-hours 72] [--json out]
+//   node tools/maintainer/scripts/discord.mjs mark --scan tmp/maintainer/discord-....json
+//   node tools/maintainer/scripts/discord.mjs reply --channel ID --message ID --user ID --text "..." [--dry-run]
+//   node tools/maintainer/scripts/discord.mjs self-test
 //
 // Replies always contain a real mention (<@USER_ID>) and a message reference,
 // so the person is actually notified. Reading messages requires the Message
@@ -18,7 +18,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-const root = path.resolve(import.meta.dirname, "..", "..");
+const root = path.resolve(import.meta.dirname, "..", "..", "..");
 const apiBase = "https://discord.com/api/v10";
 const args = process.argv.slice(2);
 const command = args[0];
@@ -59,7 +59,7 @@ async function api(method, endpoint, body) {
     throw new Error(
       "DISCORD_BOT_TOKEN is not set. Create a bot in the Discord Developer Portal, " +
         "enable Message Content Intent, invite it with View Channels/Read Message History/Send Messages, " +
-        "then put DISCORD_BOT_TOKEN and DISCORD_GUILD_ID in maintainer/.env.",
+        "then put DISCORD_BOT_TOKEN and DISCORD_GUILD_ID in tools/maintainer/.env.",
     );
   }
   for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -311,7 +311,7 @@ function markCommand() {
   }
   state.discord.lastScanAt = scan.scannedAt;
   writeState(state);
-  console.log(`Updated ${Object.keys(state.discord.lastMessageIds).length} channel cursor(s) in maintainer/STATE.json.`);
+  console.log(`Updated ${Object.keys(state.discord.lastMessageIds).length} channel cursor(s) in tools/maintainer/STATE.json.`);
 }
 
 async function replyCommand() {

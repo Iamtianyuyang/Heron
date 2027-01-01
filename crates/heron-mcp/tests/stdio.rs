@@ -40,8 +40,8 @@ fn stdio_fixture_releases_database_before_directory_cleanup() {
 }
 
 fn contract_file() -> LinksFile {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/theory-links.contract.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/theory-links.contract.json");
     let value: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     serde_json::from_value(value["file"].clone()).unwrap()
 }

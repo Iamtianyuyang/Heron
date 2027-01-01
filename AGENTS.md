@@ -17,7 +17,7 @@ outer workspace: `../ORIGIN.md`, `../ROADMAP.md`, `../QUALITY.md`,
 - Rust 1.100.1, pinned by `rust-toolchain.toml` with `rustfmt` and `clippy`.
 - No Node, TypeScript, Vite, Tauri or WebView toolchain: no root
   `package.json`, no frontend install or build step. `node` only runs
-  `maintainer/scripts/`.
+  `tools/maintainer/scripts/`.
 - Go 1.26+ (the `services/heron-network` module directive; the local toolchain
   is 1.27.4) builds the network sidecar. CI uses Python through `uv` for
   the standalone DDPM example tests.
@@ -34,7 +34,7 @@ Only commands that exist here are listed. Do not add a command you have not run.
 - `cargo test` — Rust tests; CI and `verify.mjs` run `cargo test --workspace`.
 - `cargo clippy --workspace --all-targets` and `cargo fmt --check` — lint and
   format.
-- `node maintainer/scripts/verify.mjs` — maintainer gate: mirrors CI plus local
+- `node tools/maintainer/scripts/verify.mjs` — maintainer gate: mirrors CI plus local
   checks, and runs the full Rust suite.
 - `go test ./...` in `services/heron-network` — last run: 31 passed, exit 0.
 - `uv run --python 3.13 --with numpy --with matplotlib python -m unittest
@@ -55,8 +55,11 @@ and keep the screenshots and logs as evidence.
   `heron-process` (containment), `heron-store` (SQLite, project Git state),
   `heron-mcp` (local MCP server), `heron-network` (Go sidecar client).
 - Also `services/heron-network/` (Go sidecar), `plugins/` (nothing bundled),
-  `examples/` (research examples, not plugins), `tests/` (real-window E2E and
-  migration performance harnesses), `maintainer/` (tooling and records).
+  `examples/` (research examples, not plugins), `scripts/e2e/` (real-window E2E
+  harness), `tests/fixtures/` (committed test inputs), `tests/local/`
+  (uncommitted real papers; keep them out of git), `tools/` (`layers-check`
+  architecture gate, `perf` and `perf-check` migration performance harnesses,
+  `maintainer/` records and automation).
 - Storage: `rusqlite` through `heron-store`. `WORKSPACE_SCHEMA_VERSION` in
   `crates/heron-store/src/workspace.rs` is **15**; a schema change needs a
   migration and proof that an existing project still opens.

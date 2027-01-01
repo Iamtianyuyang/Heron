@@ -58,7 +58,7 @@ PR #50 P1 (live experiment events merge into another run's details;
 No release: #27 still has #48 FAIL and DPI/PDF/AI/#50-concurrency UNVERIFIED,
 #12 is open, the 0.0.65 changelog only describes pre-#39 changes while main is
 95 commits past `v0.0.64`, and no 0.0.65 installers were built. Tooling gap:
-`maintainer/scripts/release.mjs` implements only `status`; the PLAYBOOK's
+`tools/maintainer/scripts/release.mjs` implements only `status`; the PLAYBOOK's
 `prepare`/`publish` commands do not exist, and CI has no tag/release job (only
 Linux package artifacts on tag/manual dispatch). Release creation remains manual.
 
@@ -118,7 +118,7 @@ records FAIL for #2
 The release gates #12 and #27 remain open: there is no `v0.0.65` tag or Release,
 the 0.0.65 installers were built on 2026-12-03 from `4a5f170` (276 commits
 behind main), and the 0.0.65 CHANGELOG section predates nearly all of them;
-`maintainer/scripts/release.mjs` still implements only `status`, and CI has no
+`tools/maintainer/scripts/release.mjs` still implements only `status`, and CI has no
 tag/Release job. Active work is unmerged: PR #133 (#53/#33) moved to `654ff60`
 during the sweep with CI pending and is still under review, PR #64 is
 CONFLICTING and awaits the owner's A/B visual choice, PRs #115/#137/#138 are

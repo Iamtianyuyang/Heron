@@ -2,13 +2,13 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-const root = path.resolve(import.meta.dirname, "..", "..");
+const root = path.resolve(import.meta.dirname, "..", "..", "..");
 const read = (file) => readFileSync(path.join(root, file), "utf8");
 const git = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8", timeout: 30000 }).trim();
 
 try {
   if (process.argv.length > 3 || (process.argv[2] && process.argv[2] !== "status")) {
-    throw new Error("Usage: node maintainer/scripts/release.mjs status (read-only)");
+    throw new Error("Usage: node tools/maintainer/scripts/release.mjs status (read-only)");
   }
   const versions = {
     cargo: read("Cargo.toml").match(/^\[workspace\.package\]\r?\nversion = "([^"]+)"/m)?.[1],

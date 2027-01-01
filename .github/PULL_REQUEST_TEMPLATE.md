@@ -13,7 +13,7 @@ Heron 的合并门槛：维护者会在 PR 的精确 head SHA 上实际运行验
 
 ## 验证
 
-- [ ] 在精确 head SHA 上运行 `node maintainer/scripts/verify.mjs`，结果：<!-- 通过/失败 + 记录路径 -->
+- [ ] 在精确 head SHA 上运行 `node tools/maintainer/scripts/verify.mjs`，结果：<!-- 通过/失败 + 记录路径 -->
 - [ ] 行为变更附带回归测试（修复前失败、修复后通过）
 - [ ] UI 变更在真实 GPUI 窗口中验证，场景与截图：<!-- 路径/说明 -->
 - [ ] 如无法运行某项验证，说明原因和剩余风险

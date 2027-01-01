@@ -26,13 +26,13 @@ current plan and quality gates are in the outer workspace.
 
 ```bash
 # 1. Verification gate (mirrors CI plus local checks)
-node maintainer/scripts/verify.mjs
+node tools/maintainer/scripts/verify.mjs
 
 # 2. Release state
-node maintainer/scripts/release.mjs status
+node tools/maintainer/scripts/release.mjs status
 
 # 3. Discord (self-test works without a token)
-node maintainer/scripts/discord.mjs self-test
+node tools/maintainer/scripts/discord.mjs self-test
 ```
 
 Start the recurring automation in a long-lived Claude Code session:
@@ -67,10 +67,10 @@ screenshots and logs kept as evidence.
 ## Releases
 
 ```bash
-node maintainer/scripts/release.mjs status
-node maintainer/scripts/release.mjs prepare --version 0.0.66 --notes tmp/notes.md
-node maintainer/scripts/release.mjs build
-node maintainer/scripts/release.mjs publish --version 0.0.66 --notes tmp/notes.md --yes
+node tools/maintainer/scripts/release.mjs status
+node tools/maintainer/scripts/release.mjs prepare --version 0.0.66 --notes tmp/notes.md
+node tools/maintainer/scripts/release.mjs build
+node tools/maintainer/scripts/release.mjs publish --version 0.0.66 --notes tmp/notes.md --yes
 ```
 
 `prepare` updates `Cargo.toml`, `CHANGELOG.md`, and `Cargo.lock`; that is the
@@ -89,7 +89,7 @@ A version prepared in files is not a release. Check `git tag` and
 2. Enable **Message Content Intent**.
 3. Invite it with View Channels, Read Message History, Send Messages, Add
    Reactions.
-4. Copy `maintainer/env.example` to `maintainer/.env` and fill in
+4. Copy `tools/maintainer/env.example` to `tools/maintainer/.env` and fill in
    `DISCORD_BOT_TOKEN` and `DISCORD_GUILD_ID`.
 5. Run `channels`, then `scan`.
 

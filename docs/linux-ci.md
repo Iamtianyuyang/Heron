@@ -14,7 +14,7 @@ The job runs Go formatting, vet and tests; Rust formatting, Clippy and workspace
 
 There is none. The `linux-packages` job built deb and AppImage with `npm run tauri build` and named the artifacts from the Tauri manifest; with the Tauri shell removed there is nothing left to bundle, so the job was deleted instead of being rewritten against a bundler that does not exist yet. `cargo build --release -p heron-gpui` produces a plain binary and is not wired into CI.
 
-The single version source is `Cargo.toml` (`[workspace.package] version`); `node maintainer/scripts/release.mjs status` reads it.
+The single version source is `Cargo.toml` (`[workspace.package] version`); `node tools/maintainer/scripts/release.mjs status` reads it.
 
 ## CI-only checks
 

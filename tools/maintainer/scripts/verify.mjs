@@ -6,7 +6,7 @@
 // repository root from this file.
 //
 // Usage:
-//   node maintainer/scripts/verify.mjs [--quick] [--only <id,id>] [--json <path>]
+//   node tools/maintainer/scripts/verify.mjs [--quick] [--only <id,id>] [--json <path>]
 //
 // Exit code 0 only when every required step passes.
 
@@ -14,7 +14,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-const root = path.resolve(import.meta.dirname, "..", "..");
+const root = path.resolve(import.meta.dirname, "..", "..", "..");
 const args = process.argv.slice(2);
 const flags = new Set(args.filter((arg) => arg.startsWith("--")));
 const valueAfter = (name) => {
@@ -185,7 +185,7 @@ const finishedAt = new Date();
 const ok = results.every((result) => result.status === "pass");
 const record = {
   schema: 1,
-  tool: "maintainer/scripts/verify.mjs",
+  tool: "tools/maintainer/scripts/verify.mjs",
   commit,
   branch,
   dirty: Boolean(status),

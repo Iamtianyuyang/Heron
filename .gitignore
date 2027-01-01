@@ -32,4 +32,4 @@ Thumbs.db
 tmp/
 
 # Local verification inputs (real papers are copyrighted; never commit them)
-fixtures-local/
+tests/local/

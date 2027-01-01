@@ -33,8 +33,8 @@ pub(super) struct Fixture {
 }
 
 pub(super) fn legacy_contract_file() -> LinksFile {
-    let path =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/theory-links.contract.json");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/theory-links.contract.json");
     let value: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(path).unwrap()).unwrap();
     serde_json::from_value(value["file"].clone()).unwrap()

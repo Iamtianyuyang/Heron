@@ -116,7 +116,7 @@ change it. Do not silently close.
 4. Implement the smallest complete change. Add a regression test that fails
    before the fix. Update docs and `LESSONS.md` when behavior or contracts
    change.
-5. Run `node maintainer/scripts/verify.mjs`. For UI work, run the real GPUI
+5. Run `node tools/maintainer/scripts/verify.mjs`. For UI work, run the real GPUI
    desktop scenario and inspect the screenshot.
 6. Open a PR or commit with a report: problem, change, evidence, and what was
    not verified. Merge only after the gate is green.
@@ -127,7 +127,7 @@ change it. Do not silently close.
 
 ### Pre-flight
 
-- Confirm the PR is not from a blacklisted author (`maintainer/BLACKLIST.md`).
+- Confirm the PR is not from a blacklisted author (`tools/maintainer/BLACKLIST.md`).
 - Record the head SHA. It must not change between verification and merge.
 - Check the diff size and file list. A "small fix" touching unrelated crates,
   CI, release scripts, or dependencies is a red flag.
@@ -163,14 +163,14 @@ Read every hunk. Look for:
    `git worktree add tmp/review/pr-<number> <head-sha>`.
 2. Inspect `Cargo.toml`, `Cargo.lock`, build scripts, and any new binary before
    building or running.
-3. Run `node maintainer/scripts/verify.mjs` in that worktree with an isolated
+3. Run `node tools/maintainer/scripts/verify.mjs` in that worktree with an isolated
    `HERON_DATA_DIR` under `tmp/maintainer/`. The gate covers Rust
    fmt/clippy/tests, Go fmt/vet/tests, and the Python example tests.
 4. If the PR changes anything visible, build and run the GPUI binary and
    exercise the changed surface in that real window; inspect the screenshot.
 5. Compare the verified head SHA with the current PR head SHA immediately
    before merging. If it changed, restart verification.
-6. Record the verdict in `maintainer/REVIEW-LOG.md` with the SHA, commands,
+6. Record the verdict in `tools/maintainer/REVIEW-LOG.md` with the SHA, commands,
    result paths, and merge decision.
 
 ### Verdicts
@@ -199,7 +199,7 @@ Heron uses `0.0.<build>` versions. A release is:
 4. Artifacts built from that tag commit.
 5. A GitHub release with notes and checksums.
 
-Use `node maintainer/scripts/release.mjs status` to see the latest tag, the
+Use `node tools/maintainer/scripts/release.mjs status` to see the latest tag, the
 `Cargo.toml` version, and whether a version is merely prepared. The installer
 bundling commands were Tauri-driven and are gone with the Tauri shell; there is
 no GPUI packaging pipeline yet, so a release currently ships source only.
@@ -229,10 +229,10 @@ Setup:
    lookup is needed).
 3. Invite the bot with View Channels, Read Message History, Send Messages,
    Add Reactions, and (for forums) Read Message History in threads.
-4. Put `DISCORD_BOT_TOKEN` and `DISCORD_GUILD_ID` in `maintainer/.env`
+4. Put `DISCORD_BOT_TOKEN` and `DISCORD_GUILD_ID` in `tools/maintainer/.env`
    (gitignored), or export them in the environment.
-5. Run `node maintainer/scripts/discord.mjs channels` to confirm access, then
-   `node maintainer/scripts/discord.mjs scan`.
+5. Run `node tools/maintainer/scripts/discord.mjs channels` to confirm access, then
+   `node tools/maintainer/scripts/discord.mjs scan`.
 
 Rules:
 
@@ -271,7 +271,7 @@ cleanup with a feature or a release bump.
 
 ## Blacklist and watchlist
 
-`maintainer/BLACKLIST.md` records contributors whose PRs must not be merged
+`tools/maintainer/BLACKLIST.md` records contributors whose PRs must not be merged
 without owner approval. Criteria:
 
 - Repeated low-quality PRs: red CI, no tests, hallucinated APIs, code that
@@ -295,11 +295,11 @@ that failed CI. The blacklist is for repeated harm, not for low skill.
 
 ## State and records
 
-- `maintainer/STATE.json`: last issue/PR/Discord scans, last release, prepared
+- `tools/maintainer/STATE.json`: last issue/PR/Discord scans, last release, prepared
   version, last cleanup/plan dates. Update only with real timestamps.
-- `maintainer/REVIEW-LOG.md`: one row per reviewed PR, with head SHA, verdict,
+- `tools/maintainer/REVIEW-LOG.md`: one row per reviewed PR, with head SHA, verdict,
   evidence path, and date.
-- `maintainer/BLACKLIST.md`: watchlist and blacklist with evidence.
+- `tools/maintainer/BLACKLIST.md`: watchlist and blacklist with evidence.
 - `../../ROADMAP.md` (outer workspace): long-term direction. The historical
   planning record that used to live in this directory has moved out of the
   repository.

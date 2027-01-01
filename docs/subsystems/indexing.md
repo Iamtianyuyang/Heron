@@ -49,7 +49,7 @@ The inspector accepts at most 1 MiB of text, three levels of calls and 32 helper
 
 ## Reference and slug contract
 
-The plugin indexer (`heron-index`) and the desktop algorithm view (`frontend/src/features/algorithms`) implement one contract. Both test suites read the same cases in [`reference-contract.json`](../../fixtures/reference-contract.json), so a rule changed on one side fails the other.
+The plugin indexer (`heron-index`) and the desktop algorithm view (`crates/heron-app`) implement one contract. Both test suites read the same cases in [`reference-contract.json`](../../tests/fixtures/reference-contract.json), so a rule changed on one side fails the other.
 
 - **Syntax.** A docstring reference is a project-relative path with `/` separators only. `.` segments are normalized and empty segments are ignored; absolute paths, `..`, and any backslash are rejected. A backslash is never converted to `/`: the indexer reports the link as unlinked ("must be safe and relative") and the algorithm view reports `unsafe` ("路径不安全"). This matches the domain's registry shape, which requires a literal `theory/` or `papers/` prefix with `/`.
 - **Theory reference.** A path plus an optional `#anchor`. A Markdown file is read as UTF-8 with the 2 MiB cap, and the anchor must match one heading slug or the literal anchor. A `.pdf` path (case-insensitive) is a valid theory document resolved by existence only: it must be a regular file inside the root, it is never decoded as text, and an anchor written on it is not checked. The algorithm view answers the existence check from the project tree and does not call `read_project_file` for a PDF; opening a linked PDF uses the binary reader like any other theory PDF.

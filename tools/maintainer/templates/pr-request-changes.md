@@ -11,7 +11,7 @@ and lines. Do not merge with a promise to fix later.
 2. <文件:行> — <问题>
 3. <缺失的测试/真实窗口验证/文档>
 
-请推送修改后重新触发验证；任何新提交都会移除 `verified` 标签，需要重新验证。具体验证项见 `maintainer/PLAYBOOK.md`。
+请推送修改后重新触发验证；任何新提交都会移除 `verified` 标签，需要重新验证。具体验证项见 `tools/maintainer/PLAYBOOK.md`。
 ```
 
 For a change that is out of scope but salvageable:

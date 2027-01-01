@@ -11,7 +11,7 @@ fn root() -> PathBuf {
 }
 
 fn fixture(name: &str) -> String {
-    fs::read_to_string(root().join("fixtures/docs-project/theory").join(name)).unwrap()
+    fs::read_to_string(root().join("tests/fixtures/docs-project/theory").join(name)).unwrap()
 }
 
 fn assert_block_ranges(blocks: &[Block], source_len: usize) {
@@ -211,7 +211,7 @@ $$
 
 #[test]
 fn heading_outline_matches_legacy_slug_contract() {
-    let fixture_path = root().join("fixtures/reference-contract.json");
+    let fixture_path = root().join("tests/fixtures/reference-contract.json");
     let contract: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(fixture_path).unwrap()).unwrap();
     for case in contract["heading_slugs"].as_array().unwrap() {
