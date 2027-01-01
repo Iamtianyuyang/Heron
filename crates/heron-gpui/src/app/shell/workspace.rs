@@ -197,7 +197,7 @@ pub(in crate::app) fn start_view(
         )
 }
 
-pub(in crate::app) struct Workspace {
+pub(crate) struct Workspace {
     id: Option<&'static str>,
     selector: Option<&'static str>,
     tools: Option<AnyElement>,

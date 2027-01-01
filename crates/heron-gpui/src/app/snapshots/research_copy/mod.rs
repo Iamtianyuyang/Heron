@@ -9,7 +9,7 @@ mod tests;
 mod view;
 
 #[derive(Default)]
-pub(super) struct ResearchCopyUi {
+pub(crate) struct ResearchCopyUi {
     baseline: Option<String>,
     identity_error: Option<String>,
     dialog: Option<Dialog>,
