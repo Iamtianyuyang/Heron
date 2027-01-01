@@ -4,7 +4,7 @@ use heron_mcp::DesktopJobProgress;
 use heron_mcp::{Intent, SelectionAnswer, MAX_PARTS};
 use std::cell::Cell;
 
-pub(super) struct TaskState {
+pub(crate) struct TaskState {
     pub job: Box<SelectionTask>,
     pub reading: bool,
     pub answer: Option<SelectionAnswer>,
