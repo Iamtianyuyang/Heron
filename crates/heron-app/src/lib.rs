@@ -80,7 +80,7 @@ pub use session::{
 };
 pub use settings::{
     load_tool_style, load_ui_settings, save_code_font_size, save_nav_font, save_reading_sidebar,
-    save_ui_settings, TitleBarStyle, UiSettings,
+    save_tool_style, save_ui_settings, TitleBarStyle, UiSettings,
 };
 pub use snapshots::{
     diff_rows, ProjectSnapshot, SnapshotChange, SnapshotChangeKind, SnapshotContext, SnapshotDiff,

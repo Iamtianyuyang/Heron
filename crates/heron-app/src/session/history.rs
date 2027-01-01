@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
-use heron_store::workspace::HistoryChanges;
+use heron_store::HistoryChanges;
 
 use super::*;
 

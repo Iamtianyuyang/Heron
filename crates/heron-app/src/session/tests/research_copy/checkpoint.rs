@@ -295,7 +295,7 @@ fn checkpoint_follows_only_valid_pdf_area_edits_and_rejects_rewired_code() {
                 ))
                 .unwrap(),
             );
-            heron_store::workcopy::snapshot::research_copy::checkpoint::save(
+            heron_store::snapshot::research_copy::checkpoint::save(
                 copy.root(),
                 SnapshotContext::from_session(&copy).unwrap().data_dir(),
                 record.clone(),

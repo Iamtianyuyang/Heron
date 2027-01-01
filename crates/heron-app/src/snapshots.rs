@@ -25,7 +25,7 @@ use heron_domain::AppError;
 
 pub const MAX_SNAPSHOT_RESTORE_BYTES: u64 = 16 * 1024 * 1024;
 pub const MAX_PROJECT_MANIFEST_BYTES: u64 = 64 * 1024;
-pub use heron_store::workcopy::snapshot::research_copy::LOCAL_COPY_DIR;
+pub use heron_store::snapshot::research_copy::LOCAL_COPY_DIR;
 
 const ALLOWED_SOURCE_EXTENSIONS: &[&str] = &[
     "py", "pyi", "c", "cc", "cpp", "cxx", "h", "hpp", "cu", "cuh", "go", "rs", "ts", "tsx", "js",

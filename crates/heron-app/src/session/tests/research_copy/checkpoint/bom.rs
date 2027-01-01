@@ -19,7 +19,7 @@ fn first_line_and_utf16_columns_ignore_the_signature_but_keep_raw_snapshot_bytes
         let baseline = copy.research_copy_baseline().unwrap().unwrap();
         let snapshots = SnapshotContext::from_session(&copy).unwrap();
         for (id, expected) in [(&baseline, BASELINE), (&record.snapshot_id, SAVED)] {
-            let bytes = heron_store::workcopy::snapshot::read_file_bytes(
+            let bytes = heron_store::snapshot::read_file_bytes(
                 copy.root(),
                 snapshots.data_dir(),
                 id,

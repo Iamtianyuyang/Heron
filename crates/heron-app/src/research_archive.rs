@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use heron_store::workcopy::snapshot::transfer;
+use heron_store::snapshot::transfer;
 use serde_json::Value;
 
 use crate::snapshots::{local_copy_parent, ProjectSnapshot, SnapshotContext};
@@ -283,7 +283,7 @@ impl SnapshotContext {
         let root = self.current_root_for_archive()?;
         let summary = validate_research_archive(records)?;
         let snapshot = crate::snapshots::project_snapshot(
-            heron_store::workcopy::snapshot::inventory(&root).map_err(AppError::Validation)?,
+            heron_store::snapshot::inventory(&root).map_err(AppError::Validation)?,
             heron_store::project_git_state(&root),
         );
         let blocked = blocked_drafts
@@ -458,7 +458,7 @@ mod tests {
     #[test]
     fn archive_preview_export_inspect_and_change_detection() {
         let (temp, root, data, context) = setup();
-        let preview = heron_store::workcopy::snapshot::inventory(context.root()).unwrap();
+        let preview = heron_store::snapshot::inventory(context.root()).unwrap();
         let records = archive(&preview.id);
         assert!(context
             .preview_archive(7, &records, &["code/a.py".to_string()])
@@ -505,7 +505,7 @@ mod tests {
 
         fs::write(copy.join("code/a.py"), "print('changed')\n").unwrap();
         assert!(copy_context.inspect_archive(21).unwrap().unwrap().changed);
-        let next_preview = heron_store::workcopy::snapshot::inventory(copy_context.root()).unwrap();
+        let next_preview = heron_store::snapshot::inventory(copy_context.root()).unwrap();
         let out_parent = temp.path().join("out");
         fs::create_dir_all(&out_parent).unwrap();
         let wrong = "0".repeat(64);
@@ -562,7 +562,7 @@ mod tests {
     #[test]
     fn archive_export_rejects_stale_snapshot_without_creating_destination() {
         let (_temp, root, data, context) = setup();
-        let preview = heron_store::workcopy::snapshot::inventory(context.root()).unwrap();
+        let preview = heron_store::snapshot::inventory(context.root()).unwrap();
         let records = archive(&preview.id);
         let plan = context.preview_archive(7, &records, &[]).unwrap();
         fs::write(root.join("code/a.py"), "print('new')\n").unwrap();

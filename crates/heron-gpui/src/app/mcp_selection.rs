@@ -33,7 +33,7 @@ fn now_ms() -> u64 {
 /// path may appear in an audit row. A path that would fail there is refused
 /// here instead of being shown to the agent and then rejected.
 pub(in crate::app) fn safely_relative_path(path: &str) -> bool {
-    path.len() <= 1024 && heron_mcp::project::project_path_parts(path).is_some()
+    path.len() <= 1024 && heron_mcp::project_path_parts(path).is_some()
 }
 
 fn quote_view(text: impl Into<String>) -> QuoteView {
@@ -60,7 +60,7 @@ fn theory_anchor_view(anchor: &TheoryAnchor) -> TheoryAnchorView {
     }
 }
 
-pub(in crate::app) use heron_mcp::project::{area_quote, area_rect};
+pub(in crate::app) use heron_mcp::{area_quote, area_rect};
 
 /// Bound a reviewed step to the actual PDF text within the original selection.
 /// The model can cite line numbers, never arbitrary coordinates.

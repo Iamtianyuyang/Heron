@@ -1,7 +1,7 @@
 //! Lifecycle of one user-approved question, bound to one connection.
 use super::*;
-use heron_mcp::desktop::DesktopJobProgress;
-use heron_mcp::selection_task::{Intent, SelectionAnswer, MAX_PARTS};
+use heron_mcp::DesktopJobProgress;
+use heron_mcp::{Intent, SelectionAnswer, MAX_PARTS};
 use std::cell::Cell;
 
 pub(super) struct TaskState {

@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::Duration;
 
-use heron_mcp::crypto::channel_id;
+use heron_mcp::channel_id;
 use serde_json::Value;
 
 pub fn channel_folder(receipt: &Value) -> PathBuf {

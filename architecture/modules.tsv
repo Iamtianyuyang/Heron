@@ -7,7 +7,7 @@ crates/heron-app/src/algorithms.rs	3163	over-1000
 crates/heron-app/src/code_memory.rs	3089	over-1000
 crates/heron-gpui/src/app/canvas_input.rs	2992	over-1000
 crates/heron-gpui/src/app/mcp.rs	2862	over-1000
-crates/heron-gpui/src/app/algorithms.rs	2732	over-1000
+crates/heron-gpui/src/app/algorithms.rs	2730	over-1000
 crates/heron-gpui/src/app/snapshots.rs	2654	over-1000
 crates/heron-domain/src/links.rs	2464	over-1000
 crates/heron-gpui/src/app/writing.rs	2425	over-1000
@@ -26,24 +26,24 @@ crates/heron-gpui/src/app/reading_pair/anchors/blocks/bundle.rs	1305	over-1000
 crates/heron-app/src/snapshots.rs	1255	over-1000
 crates/heron-app/src/session.rs	1253	over-1000
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/actions.rs	1207	over-1000
-crates/heron-gpui/src/app/tests/settings_page.rs	1111	over-1000
 crates/heron-markdown/src/model.rs	1108	over-1000
+crates/heron-gpui/src/app/tests/settings_page.rs	1104	over-1000
 crates/heron-mcp/src/desktop.rs	1086	over-1000
 crates/heron-gpui/src/markdown_view.rs	1076	over-1000
-crates/heron-store/src/lib.rs	1062	over-1000
+crates/heron-store/src/lib.rs	1063	over-1000
 crates/heron-app/src/writing.rs	1051	over-1000
 crates/heron-app/src/code_symbols.rs	1045	over-1000
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/frame_links.rs	973	801-1000
-crates/heron-gpui/src/app/tex/inserts.rs	934	801-1000
+crates/heron-gpui/src/app/tex/inserts.rs	931	801-1000
 crates/heron-markdown/src/parse.rs	931	801-1000
-crates/heron-gpui/src/app/settings_page.rs	917	801-1000
+crates/heron-gpui/src/app/settings_page.rs	912	801-1000
 crates/heron-store/src/workspace/ports.rs	863	801-1000
 crates/heron-gpui/src/app/reading_pair/split/view.rs	851	801-1000
 crates/heron-domain/src/selection.rs	840	801-1000
 crates/heron-gpui/src/app/mcp_selection.rs	809	801-1000
 crates/heron-store/src/workspace/tests/ports.rs	804	801-1000
-crates/heron-gpui/src/app/reading_pair/navigator/associations/tests/flash.rs	800	601-800
-crates/heron-gpui/src/app/mcp/review.rs	796	601-800
+crates/heron-gpui/src/app/reading_pair/navigator/associations/tests/flash.rs	799	601-800
+crates/heron-gpui/src/app/mcp/review.rs	794	601-800
 crates/heron-pdf/src/text.rs	785	601-800
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/actions/mod.rs	770	601-800
 crates/heron-gpui/src/app/shell.rs	748	601-800
@@ -65,7 +65,7 @@ crates/heron-gpui/src/app/reading_pair/anchors/blocks/drag.rs	579	400-600
 crates/heron-app/src/research_archive.rs	578	400-600
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/planner/exits.rs	568	400-600
 crates/heron-gpui/src/app/tool_motion.rs	552	400-600
-tools/layers-check/src/inventory.rs	541	400-600
+tools/layers-check/src/inventory.rs	546	400-600
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/bundle_input.rs	539	400-600
 crates/heron-process/src/lib.rs	537	400-600
 crates/heron-gpui/src/app/tex/mod.rs	530	400-600
@@ -86,7 +86,7 @@ crates/heron-gpui/src/app/reading_pair/anchors/blocks/code_resize.rs	474	400-600
 crates/heron-gpui/src/app/reading_pair/split/layout.rs	473	400-600
 crates/heron-gpui/src/app/tex/links.rs	472	400-600
 crates/heron-gpui/src/app/reading_pair/drafts/tests/search.rs	462	400-600
-crates/heron-store/src/db.rs	457	400-600
+crates/heron-store/src/db.rs	454	400-600
 crates/heron-app/src/session/blocks/resize.rs	453	400-600
 crates/heron-index/src/implementation.rs	448	400-600
 crates/heron-gpui/src/app/reading_pair/anchors/parameters/tests.rs	446	400-600
@@ -138,9 +138,9 @@ crates/heron-gpui/src/app/sidebar/tests.rs	343	under-400
 crates/heron-app/src/session/tests/pdf_area/blocks/ports.rs	341	under-400
 crates/heron-app/src/session/tests/pdf_area/blocks.rs	339	under-400
 crates/heron-domain/src/yaml_guard.rs	337	under-400
-crates/heron-gpui/src/app/mcp/ask.rs	337	under-400
 crates/heron-gpui/src/app/chrome.rs	336	under-400
 crates/heron-app/src/session/preferences.rs	335	under-400
+crates/heron-gpui/src/app/mcp/ask.rs	335	under-400
 crates/heron-gpui/src/app/reading_pair/anchors/adjust/tests.rs	335	under-400
 services/heron-network/zotero_library.go	334	under-400
 crates/heron-gpui/src/app/tool_skins/library.rs	331	under-400
@@ -227,9 +227,9 @@ crates/heron-app/src/inspector.rs	248	under-400
 crates/heron-app/src/session/tests/stickies.rs	248	under-400
 crates/heron-gpui/src/app/reading_pair/margins/tests/writer.rs	248	under-400
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/planner/tests/sides.rs	247	under-400
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/wire_port_clarity.rs	247	under-400
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/drag/redirect.rs	246	under-400
 crates/heron-gpui/src/app/pdf/selection/tests.rs	243	under-400
+crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/wire_port_clarity.rs	243	under-400
 crates/heron-gpui/src/app/snapshots/research_copy/view.rs	243	under-400
 crates/heron-gpui/src/app/design/controls/panel.rs	242	under-400
 crates/heron-app/src/session/associations.rs	241	under-400
@@ -488,6 +488,7 @@ crates/heron-gpui/src/app/reading_pair/anchors/blocks/route/tests.rs	98	under-40
 crates/heron-mcp/src/main.rs	98	under-400
 crates/heron-store/tests/recovery.rs	98	under-400
 services/heron-network/versions_test.go	98	under-400
+crates/heron-app/src/lib.rs	97	under-400
 crates/heron-gpui/src/app/design/controls/section.rs	97	under-400
 crates/heron-app/src/session/tests/margin.rs	94	under-400
 crates/heron-gpui/src/app/editor/syntax/parser.rs	94	under-400
@@ -511,7 +512,6 @@ crates/heron-app/src/session/tests/research_copy/checkpoint/bom.rs	82	under-400
 crates/heron-gpui/src/app/mcp/review/bindings.rs	82	under-400
 crates/heron-gpui/src/app/reading_pair/navigator/bar/layout.rs	82	under-400
 services/heron-network/zotero.go	82	under-400
-crates/heron-app/src/lib.rs	81	under-400
 crates/heron-gpui/src/app/editor/anchors/pointer.rs	80	under-400
 crates/heron-store/src/workspace/source_drafts/tests.rs	78	under-400
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/connections/mod.rs	77	under-400
@@ -571,267 +571,26 @@ crates/heron-gpui/src/app/reading_pair/anchors/routing/tiles/tests.rs	40	under-4
 crates/heron-gpui/src/app/reading_pair/navigator/inspector/tests/motion.rs	40	under-400
 crates/heron-gpui/src/app/design/motion/tests.rs	35	under-400
 crates/heron-pdf/tests/ddpm_selection.rs	34	under-400
+crates/heron-domain/src/lib.rs	33	under-400
 crates/heron-gpui/src/app/snapshots/research_copy/difference.rs	33	under-400
 crates/heron-gpui/src/app/editor/preview.rs	32	under-400
 crates/heron-editor/src/document/recovery/mod.rs	31	under-400
 crates/test_support/channel.rs	31	under-400
-crates/heron-domain/src/lib.rs	30	under-400
 crates/heron-pdf/src/error.rs	28	under-400
 crates/heron-gpui/src/app/editor/recovery/tests/mod.rs	27	under-400
 services/heron-network/repository_test.go	23	under-400
 crates/heron-index/src/lib.rs	22	under-400
+crates/heron-mcp/src/lib.rs	21	under-400
 crates/heron-markdown/src/lib.rs	20	under-400
 crates/heron-gpui/src/app/design/controls/mod.rs	18	under-400
 crates/heron-gpui/src/app/design/tests.rs	17	under-400
 crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/locked.rs	15	under-400
 crates/heron-gpui/src/app/design/layout.rs	11	under-400
-crates/heron-mcp/src/lib.rs	10	under-400
 crates/heron-editor/src/lib.rs	9	under-400
 crates/heron-markdown/src/error.rs	9	under-400
 crates/heron-gpui/src/app/design/mod.rs	8	under-400
 
 # 跨 crate 深层导入：path <TAB> 行号 <TAB> 被引用的 crate <TAB> 首段 <TAB> 完整引用
-crates/heron-app/src/algorithms.rs	8	heron_domain	paths	heron_domain::paths
-crates/heron-app/src/code_memory.rs	1556	heron_domain	project	heron_domain::project::parse_project_manifest
-crates/heron-app/src/code_memory.rs	19	heron_domain	paths	heron_domain::paths
-crates/heron-app/src/files.rs	7	heron_domain	paths	heron_domain::paths::relative_path
-crates/heron-app/src/files.rs	9	heron_domain	paths	heron_domain::paths::decode_relative_path
-crates/heron-app/src/files/directory/entries.rs	8	heron_domain	exclusions	heron_domain::exclusions::is_runtime_dir
-crates/heron-app/src/files/directory/entries.rs	9	heron_domain	paths	heron_domain::paths
-crates/heron-app/src/inspector.rs	9	heron_domain	links	heron_domain::links
-crates/heron-app/src/lib.rs	41	heron_domain	links	heron_domain::links
-crates/heron-app/src/research_archive.rs	10	heron_store	workcopy	heron_store::workcopy::snapshot
-crates/heron-app/src/research_archive.rs	286	heron_store	workcopy	heron_store::workcopy::snapshot
-crates/heron-app/src/research_archive.rs	461	heron_store	workcopy	heron_store::workcopy::snapshot
-crates/heron-app/src/research_archive.rs	508	heron_store	workcopy	heron_store::workcopy::snapshot
-crates/heron-app/src/research_archive.rs	565	heron_store	workcopy	heron_store::workcopy::snapshot
-crates/heron-app/src/search.rs	6	heron_domain	exclusions	heron_domain::exclusions::is_runtime_dir
-crates/heron-app/src/search.rs	7	heron_domain	paths	heron_domain::paths
-crates/heron-app/src/search_symbols.rs	6	heron_domain	links	heron_domain::links::Region
-crates/heron-app/src/session.rs	6	heron_domain	links	heron_domain::links
-crates/heron-app/src/session.rs	705	heron_domain	links	heron_domain::links
-crates/heron-app/src/session/associations.rs	2	heron_domain	links	heron_domain::links
-crates/heron-app/src/session/blocks/mod.rs	7	heron_domain	links	heron_domain::links
-crates/heron-app/src/session/blocks/paper.rs	1	heron_store	workspace	heron_store::workspace::CustomPortsState
-crates/heron-app/src/session/blocks/paper.rs	27	heron_domain	links	heron_domain::links::PortBinding
-crates/heron-app/src/session/blocks/ports.rs	355	heron_domain	links	heron_domain::links::PortBinding
-crates/heron-app/src/session/blocks/ports.rs	360	heron_domain	links	heron_domain::links::PortBinding
-crates/heron-app/src/session/blocks/ports.rs	5	heron_domain	links	heron_domain::links
-crates/heron-app/src/session/blocks/ports.rs	9	heron_store	workspace	heron_store::workspace
-crates/heron-app/src/session/blocks/resize.rs	5	heron_domain	links	heron_domain::links
-crates/heron-app/src/session/blocks/resize.rs	6	heron_store	workcopy	heron_store::workcopy::snapshot
-crates/heron-app/src/session/blocks/wire.rs	2	heron_store	workcopy	heron_store::workcopy::snapshot
-crates/heron-app/src/session/history.rs	4	heron_store	workspace	heron_store::workspace::HistoryChanges
-crates/heron-app/src/session/pdf_area/mod.rs	3	heron_domain	links	heron_domain::links
-crates/heron-app/src/session/pdf_area/write.rs	5	heron_domain	links	heron_domain::links
-crates/heron-app/src/session/reading_position/mod.rs	2	heron_domain	paths	heron_domain::paths::is_safe_relative
-crates/heron-app/src/session/region_link.rs	5	heron_domain	links	heron_domain::links::Source
-crates/heron-app/src/session/research_copy.rs	7	heron_store	workcopy	heron_store::workcopy::snapshot
-crates/heron-app/src/session/research_copy/checkpoint/mod.rs	6	heron_domain	links	heron_domain::links
-crates/heron-app/src/session/research_copy/checkpoint/mod.rs	8	heron_store	workcopy	heron_store::workcopy::snapshot
-crates/heron-app/src/session/research_copy/checkpoint/range.rs	3	heron_domain	links	heron_domain::links::CodeAnchor
-crates/heron-app/src/session/tests/frame_links.rs	2	heron_domain	links	heron_domain::links
-crates/heron-app/src/session/tests/pdf_area.rs	2	heron_domain	links	heron_domain::links::PageArea
-crates/heron-app/src/session/tests/pdf_area/blocks/ports.rs	2	heron_domain	links	heron_domain::links
-crates/heron-app/src/session/tests/pdf_area/blocks/resize.rs	2	heron_domain	links	heron_domain::links
-crates/heron-app/src/session/tests/pdf_area/blocks/wire.rs	239	heron_domain	links	heron_domain::links::Role
-crates/heron-app/src/session/tests/region_link.rs	2	heron_domain	links	heron_domain::links
-crates/heron-app/src/session/tests/research_copy/checkpoint.rs	298	heron_store	workcopy	heron_store::workcopy::snapshot
-crates/heron-app/src/session/tests/research_copy/checkpoint/bom.rs	22	heron_store	workcopy	heron_store::workcopy::snapshot
-crates/heron-app/src/snapshots.rs	28	heron_store	workcopy	heron_store::workcopy::snapshot
-crates/heron-app/tests/scale.rs	7	heron_domain	links	heron_domain::links
-crates/heron-app/tests/search_symbols.rs	6	heron_domain	links	heron_domain::links
-crates/heron-app/tests/session.rs	5	heron_domain	links	heron_domain::links
-crates/heron-editor/src/document/parameters/identifier.rs	2	heron_app	session	heron_app::session
-crates/heron-gpui/src/app.rs	15	heron_app	startup	heron_app::startup::resolve_project_path
-crates/heron-gpui/src/app.rs	16	heron_app	text	heron_app::text
-crates/heron-gpui/src/app.rs	22	heron_app	startup	heron_app::startup::initial_project
-crates/heron-gpui/src/app.rs	23	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app.rs	307	heron_app	session	heron_app::session::associations
-crates/heron-gpui/src/app.rs	498	heron_app	settings	heron_app::settings::UiSettings
-crates/heron-gpui/src/app.rs	507	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/src/app.rs	584	heron_app	settings	heron_app::settings::load_ui_settings
-crates/heron-gpui/src/app.rs	594	heron_app	settings	heron_app::settings::UiSettings
-crates/heron-gpui/src/app.rs	703	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/src/app.rs	8167	heron_app	startup	heron_app::startup::paper_pdf
-crates/heron-gpui/src/app.rs	8171	heron_app	startup	heron_app::startup::theory_markdown
-crates/heron-gpui/src/app/algorithms.rs	1	heron_app	inspector	heron_app::inspector
-crates/heron-gpui/src/app/canvas.rs	1437	heron_domain	links	heron_domain::links::RegionKind
-crates/heron-gpui/src/app/canvas.rs	1438	heron_domain	links	heron_domain::links::RegionKind
-crates/heron-gpui/src/app/canvas.rs	1452	heron_domain	links	heron_domain::links::Role
-crates/heron-gpui/src/app/canvas.rs	1453	heron_domain	links	heron_domain::links::Role
-crates/heron-gpui/src/app/canvas.rs	1509	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/canvas.rs	8	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/canvas_input.rs	8	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/code_outline.rs	10	heron_app	inspector	heron_app::inspector::clamp_char_boundary
-crates/heron-gpui/src/app/code_outline.rs	11	heron_app	inspector	heron_app::inspector::sanitize_single_line
-crates/heron-gpui/src/app/editor/anchors/mod.rs	4	heron_domain	links	heron_domain::links::CodeAnchor
-crates/heron-gpui/src/app/editor/mod.rs	27	heron_domain	paths	heron_domain::paths::relative_path
-crates/heron-gpui/src/app/explorer/view.rs	284	heron_domain	paths	heron_domain::paths::decode_relative_path
-crates/heron-gpui/src/app/inspector_edit.rs	19	heron_app	inspector	heron_app::inspector
-crates/heron-gpui/src/app/inspector_edit.rs	23	heron_app	inspector	heron_app::inspector
-crates/heron-gpui/src/app/inspector_edit.rs	9	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/mcp.rs	1	heron_app	inspector	heron_app::inspector::clamp_char_boundary
-crates/heron-gpui/src/app/mcp.rs	15	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/mcp.rs	16	heron_domain	selection	heron_domain::selection
-crates/heron-gpui/src/app/mcp.rs	17	heron_mcp	desktop	heron_mcp::desktop
-crates/heron-gpui/src/app/mcp.rs	18	heron_mcp	desktop_worker	heron_mcp::desktop_worker
-crates/heron-gpui/src/app/mcp.rs	2	heron_app	inspector	heron_app::inspector::sanitize_single_line
-crates/heron-gpui/src/app/mcp.rs	31	heron_mcp	selection_task	heron_mcp::selection_task::SelectionTask
-crates/heron-gpui/src/app/mcp.rs	49	heron_mcp	selection_task	heron_mcp::selection_task::Intent
-crates/heron-gpui/src/app/mcp/ask.rs	13	heron_domain	links	heron_domain::links::PageArea
-crates/heron-gpui/src/app/mcp/ask.rs	201	heron_domain	selection	heron_domain::selection::snapshot_title
-crates/heron-gpui/src/app/mcp/ask.rs	292	heron_domain	selection	heron_domain::selection::clip
-crates/heron-gpui/src/app/mcp/ask.rs	3	heron_mcp	desktop	heron_mcp::desktop::DesktopJobProgress
-crates/heron-gpui/src/app/mcp/ask.rs	4	heron_mcp	selection_task	heron_mcp::selection_task
-crates/heron-gpui/src/app/mcp/review.rs	500	heron_domain	selection	heron_domain::selection::snapshot_title
-crates/heron-gpui/src/app/mcp/review.rs	6	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/mcp/review.rs	688	heron_domain	links	heron_domain::links::Role
-crates/heron-gpui/src/app/mcp/review.rs	7	heron_domain	selection	heron_domain::selection::clip
-crates/heron-gpui/src/app/mcp/review.rs	8	heron_mcp	crypto	heron_mcp::crypto::is_uuid_format
-crates/heron-gpui/src/app/mcp/review.rs	9	heron_mcp	selection_task	heron_mcp::selection_task
-crates/heron-gpui/src/app/mcp/setup.rs	3	heron_mcp	crypto	heron_mcp::crypto::display_path
-crates/heron-gpui/src/app/mcp_selection.rs	12	heron_domain	selection	heron_domain::selection
-crates/heron-gpui/src/app/mcp_selection.rs	235	heron_domain	links	heron_domain::links::Role
-crates/heron-gpui/src/app/mcp_selection.rs	36	heron_mcp	project	heron_mcp::project::project_path_parts
-crates/heron-gpui/src/app/mcp_selection.rs	542	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/mcp_selection.rs	543	heron_domain	selection	heron_domain::selection::TheoryOrigin
-crates/heron-gpui/src/app/mcp_selection.rs	63	heron_mcp	project	heron_mcp::project
-crates/heron-gpui/src/app/mcp_selection.rs	655	heron_domain	links	heron_domain::links::RegionKind
-crates/heron-gpui/src/app/mcp_selection.rs	9	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/reading_pair/anchors/adjust/commit.rs	2	heron_app	session	heron_app::session::PdfAreaReceipt
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/commit/link.rs	2	heron_app	session	heron_app::session
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/drag.rs	2	heron_domain	links	heron_domain::links::FramePort
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/drag.rs	253	heron_domain	links	heron_domain::links::FramePort
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/frame_links.rs	2	heron_domain	links	heron_domain::links::FrameLink
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/mod.rs	2	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/mod.rs	220	heron_domain	links	heron_domain::links::Link
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/overlay.rs	5	heron_app	session	heron_app::session::associations
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/overlay.rs	7	heron_domain	links	heron_domain::links::LinksFile
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/planner/tests/ddpm.rs	4	heron_domain	links	heron_domain::links::PageArea
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/ports.rs	2	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/ports_edit.rs	3	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/queue.rs	227	heron_app	session	heron_app::session::PaperBlockReceipt
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/reviewed.rs	95	heron_domain	links	heron_domain::links::Source
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/frame_links.rs	572	heron_domain	links	heron_domain::links::FramePort
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/frame_links.rs	578	heron_domain	links	heron_domain::links::FrameOwner
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/frame_links.rs	590	heron_domain	links	heron_domain::links::FramePort
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/ports_interaction.rs	3	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/quick.rs	88	heron_domain	links	heron_domain::links::DRAWING_SCHEMA
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/quick/writer.rs	53	heron_domain	links	heron_domain::links::DRAWING_SCHEMA
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/wire_port_clarity.rs	242	heron_domain	links	heron_domain::links::FramePort
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/wire_port_clarity.rs	3	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/reading_pair/anchors/blocks/tests/wire_port_clarity.rs	5	heron_domain	links	heron_domain::links::FramePort
-crates/heron-gpui/src/app/reading_pair/anchors/mod.rs	4	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/reading_pair/anchors/parameters/groups.rs	2	heron_domain	links	heron_domain::links::LinksFile
-crates/heron-gpui/src/app/reading_pair/anchors/parameters/interaction.rs	145	heron_app	session	heron_app::session::associations
-crates/heron-gpui/src/app/reading_pair/annotate/mod.rs	655	heron_app	session	heron_app::session::AnnotationReceipt
-crates/heron-gpui/src/app/reading_pair/canvas_return.rs	4	heron_app	session	heron_app::session::associations
-crates/heron-gpui/src/app/reading_pair/drafts/mod.rs	3	heron_domain	paths	heron_domain::paths::relative_path
-crates/heron-gpui/src/app/reading_pair/excerpt/mod.rs	2	heron_domain	links	heron_domain::links::Region
-crates/heron-gpui/src/app/reading_pair/margins/layout.rs	2	heron_domain	links	heron_domain::links::PageArea
-crates/heron-gpui/src/app/reading_pair/margins/mod.rs	2	heron_app	session	heron_app::session::MarginChange
-crates/heron-gpui/src/app/reading_pair/margins/queue.rs	2	heron_app	session	heron_app::session::MarginPositionReceipt
-crates/heron-gpui/src/app/reading_pair/mod.rs	328	heron_domain	links	heron_domain::links::CodeAnchor
-crates/heron-gpui/src/app/reading_pair/mod.rs	330	heron_domain	links	heron_domain::links::CodeAnchor
-crates/heron-gpui/src/app/reading_pair/navigator/associations/mod.rs	2	heron_app	session	heron_app::session::associations
-crates/heron-gpui/src/app/reading_pair/navigator/associations/tests/flash.rs	33	heron_domain	links	heron_domain::links::parse_links
-crates/heron-gpui/src/app/reading_pair/navigator/associations/tests/flash.rs	42	heron_domain	links	heron_domain::links::CodeBlock
-crates/heron-gpui/src/app/reading_pair/navigator/associations/tests/pending.rs	2	heron_domain	links	heron_domain::links::parse_links
-crates/heron-gpui/src/app/reading_pair/navigator/inspector/mod.rs	2	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/reading_pair/navigator/inspector/selection.rs	193	heron_domain	links	heron_domain::links::CodeBlock
-crates/heron-gpui/src/app/reading_pair/navigator/inspector/view/content.rs	126	heron_domain	links	heron_domain::links::PageArea
-crates/heron-gpui/src/app/reading_pair/navigator/route/mod.rs	2	heron_domain	links	heron_domain::links::Region
-crates/heron-gpui/src/app/reading_pair/navigator/route/source.rs	2	heron_domain	links	heron_domain::links::CodeAnchor
-crates/heron-gpui/src/app/reading_pair/notes/stickies/geometry/source/mod.rs	106	heron_domain	paths	heron_domain::paths::relative_path
-crates/heron-gpui/src/app/reading_pair/notes/stickies/mod.rs	147	heron_domain	paths	heron_domain::paths::relative_path
-crates/heron-gpui/src/app/reading_pair/notes/tests.rs	4	heron_domain	links	heron_domain::links::LINKS_PATH
-crates/heron-gpui/src/app/reading_pair/pane.rs	20	heron_app	settings	heron_app::settings::save_reading_sidebar
-crates/heron-gpui/src/app/reading_pair/preferences/tests.rs	5	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/reading_pair/resume/mod.rs	3	heron_domain	links	heron_domain::links::CodeAnchor
-crates/heron-gpui/src/app/reading_pair/resume/mod.rs	48	heron_domain	paths	heron_domain::paths::relative_path
-crates/heron-gpui/src/app/reading_pair/tests.rs	4	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/reading_progress/tests.rs	33	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/settings_page.rs	192	heron_app	settings	heron_app::settings::save_nav_font
-crates/heron-gpui/src/app/settings_page.rs	46	heron_app	settings	heron_app::settings::UiSettings
-crates/heron-gpui/src/app/settings_page.rs	49	heron_app	settings	heron_app::settings::save_ui_settings
-crates/heron-gpui/src/app/settings_page.rs	66	heron_app	settings	heron_app::settings::save_code_font_size
-crates/heron-gpui/src/app/settings_page.rs	9	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/src/app/sidebar/relations.rs	4	heron_app	session	heron_app::session::associations
-crates/heron-gpui/src/app/sidebar/relations.rs	5	heron_domain	links	heron_domain::links::Region
-crates/heron-gpui/src/app/snapshots.rs	10	heron_app	inspector	heron_app::inspector
-crates/heron-gpui/src/app/snapshots.rs	11	heron_app	snapshots	heron_app::snapshots
-crates/heron-gpui/src/app/snapshots/research_copy/checkpoint/mod.rs	3	heron_domain	links	heron_domain::links::Link
-crates/heron-gpui/src/app/snapshots/research_copy/checkpoint/tests.rs	8	heron_domain	links	heron_domain::links::LINKS_PATH
-crates/heron-gpui/src/app/snapshots/research_copy/tests.rs	7	heron_domain	links	heron_domain::links::LINKS_PATH
-crates/heron-gpui/src/app/tests.rs	13	heron_domain	links	heron_domain::links
-crates/heron-gpui/src/app/tests.rs	7293	heron_mcp	server	heron_mcp::server::Server
-crates/heron-gpui/src/app/tests.rs	7311	heron_mcp	server	heron_mcp::server::Server
-crates/heron-gpui/src/app/tests.rs	7544	heron_domain	selection	heron_domain::selection::TheoryOrigin
-crates/heron-gpui/src/app/tests/settings_page.rs	122	heron_app	settings	heron_app::settings::load_ui_settings
-crates/heron-gpui/src/app/tests/settings_page.rs	223	heron_app	settings	heron_app::settings::load_tool_style
-crates/heron-gpui/src/app/tests/settings_page.rs	362	heron_app	settings	heron_app::settings::load_tool_style
-crates/heron-gpui/src/app/tests/settings_page.rs	366	heron_app	settings	heron_app::settings::load_tool_style
-crates/heron-gpui/src/app/tests/settings_page.rs	370	heron_app	settings	heron_app::settings::load_tool_style
-crates/heron-gpui/src/app/tests/settings_page.rs	399	heron_app	settings	heron_app::settings::load_tool_style
-crates/heron-gpui/src/app/tests/settings_page.rs	415	heron_app	settings	heron_app::settings::load_tool_style
-crates/heron-gpui/src/app/tests/settings_page.rs	419	heron_app	settings	heron_app::settings::load_tool_style
-crates/heron-gpui/src/app/tests/settings_page.rs	441	heron_app	settings	heron_app::settings::load_tool_style
-crates/heron-gpui/src/app/tests/settings_page.rs	445	heron_app	settings	heron_app::settings::load_tool_style
-crates/heron-gpui/src/app/tests/settings_page.rs	458	heron_app	settings	heron_app::settings::load_tool_style
-crates/heron-gpui/src/app/tests/settings_page.rs	46	heron_app	settings	heron_app::settings::load_ui_settings
-crates/heron-gpui/src/app/tests/settings_page.rs	475	heron_app	settings	heron_app::settings::load_ui_settings
-crates/heron-gpui/src/app/tests/settings_page.rs	481	heron_app	settings	heron_app::settings::load_ui_settings
-crates/heron-gpui/src/app/tests/settings_page.rs	500	heron_app	settings	heron_app::settings::load_ui_settings
-crates/heron-gpui/src/app/tests/settings_page.rs	512	heron_app	settings	heron_app::settings::load_ui_settings
-crates/heron-gpui/src/app/tests/settings_page.rs	523	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/src/app/tests/settings_page.rs	529	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/src/app/tests/settings_page.rs	531	heron_app	settings	heron_app::settings::load_ui_settings
-crates/heron-gpui/src/app/tests/settings_page.rs	534	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/src/app/tests/settings_page.rs	537	heron_app	settings	heron_app::settings::load_ui_settings
-crates/heron-gpui/src/app/tests/settings_page.rs	540	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/src/app/tests/settings_page.rs	592	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/src/app/tests/settings_page.rs	629	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/src/app/tests/settings_page.rs	703	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/src/app/tests/settings_page.rs	727	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/src/app/tests/settings_page.rs	780	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/src/app/tests/settings_page.rs	917	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/src/app/tests/settings_page.rs	92	heron_app	settings	heron_app::settings::load_ui_settings
-crates/heron-gpui/src/app/tex/inserts.rs	607	heron_app	session	heron_app::session::associations
-crates/heron-gpui/src/app/tex/manuscript.rs	2	heron_app	latex	heron_app::latex
-crates/heron-gpui/src/app/tex/mod.rs	109	heron_app	latex	heron_app::latex::Build
-crates/heron-gpui/src/app/tex/mod.rs	114	heron_app	latex	heron_app::latex::Location
-crates/heron-gpui/src/app/tex/wires.rs	3	heron_app	session	heron_app::session::associations
-crates/heron-gpui/src/app/tool_skins/library.rs	14	heron_app	settings	heron_app::settings
-crates/heron-gpui/src/app/writing.rs	10	heron_app	inspector	heron_app::inspector
-crates/heron-gpui/src/main.rs	47	heron_app	settings	heron_app::settings::load_ui_settings
-crates/heron-gpui/src/main.rs	50	heron_app	settings	heron_app::settings::TitleBarStyle
-crates/heron-gpui/tests/research_resume/association.rs	2	heron_domain	links	heron_domain::links
-crates/heron-index/src/c_family.rs	3	heron_domain	paths	heron_domain::paths::relative_path
-crates/heron-index/src/symbols.rs	6	heron_domain	paths	heron_domain::paths::relative_path
-crates/heron-index/src/walk.rs	7	heron_domain	paths	heron_domain::paths::relative_path
-crates/heron-markdown/src/link.rs	1	heron_domain	paths	heron_domain::paths::is_safe_relative
-crates/heron-mcp/src/project.rs	10	heron_domain	links	heron_domain::links
-crates/heron-mcp/src/project.rs	100	heron_domain	selection	heron_domain::selection::clip
-crates/heron-mcp/src/project/code_search.rs	5	heron_domain	links	heron_domain::links::LinksFile
-crates/heron-mcp/src/rpc.rs	4	heron_domain	links	heron_domain::links
-crates/heron-mcp/src/selection_task.rs	3	heron_domain	selection	heron_domain::selection
-crates/heron-mcp/src/store.rs	185	heron_domain	links	heron_domain::links::LinksFile
-crates/heron-mcp/src/store.rs	3	heron_domain	links	heron_domain::links
-crates/heron-mcp/tests/stdio.rs	9	heron_domain	links	heron_domain::links
-crates/heron-store/src/db.rs	444	heron_domain	links	heron_domain::links::LinksFile
-crates/heron-store/src/lib.rs	408	heron_domain	paths	heron_domain::paths::relative_path
-crates/heron-store/src/workcopy.rs	7	heron_domain	exclusions	heron_domain::exclusions::is_runtime_dir
-crates/heron-store/src/workcopy/snapshot.rs	10	heron_domain	paths	heron_domain::paths
-crates/heron-store/src/workcopy/snapshot.rs	149	heron_domain	exclusions	heron_domain::exclusions::is_runtime_dir
-crates/heron-store/src/workspace.rs	12	heron_domain	paths	heron_domain::paths::is_safe_relative
-crates/heron-store/src/workspace.rs	6	heron_domain	links	heron_domain::links
-crates/heron-store/src/workspace/ports.rs	3	heron_domain	links	heron_domain::links
-crates/heron-store/src/workspace/source_drafts/mod.rs	3	heron_domain	exclusions	heron_domain::exclusions::is_runtime_dir
-crates/heron-store/src/workspace/source_drafts/mod.rs	4	heron_domain	paths	heron_domain::paths
-crates/heron-store/src/workspace/tests/ports.rs	2	heron_domain	links	heron_domain::links
-crates/heron-store/tests/recovery.rs	6	heron_domain	links	heron_domain::links::LinksFile
-crates/test_support/channel.rs	5	heron_mcp	crypto	heron_mcp::crypto::channel_id
 
 # crate 依赖环
 （无环）

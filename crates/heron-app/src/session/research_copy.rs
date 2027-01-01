@@ -4,7 +4,7 @@ use crate::snapshots::{
     LOCAL_COPY_DIR,
 };
 use heron_exec::is_link_or_reparse;
-use heron_store::workcopy::snapshot::{self, research_copy};
+use heron_store::snapshot::{self, research_copy};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Weak};

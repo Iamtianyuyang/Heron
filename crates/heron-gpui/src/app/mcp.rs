@@ -14,8 +14,8 @@ use gpui::{
 };
 use heron_domain::{encode_selection_material, CurrentSelectionSnapshot};
 use heron_domain::{Region, Review};
-use heron_mcp::desktop::{inspect_pairing, DesktopChannel, DesktopMaterial, DesktopSnapshot};
-use heron_mcp::desktop_worker::{spawn as spawn_mcp_worker, McpCommand, McpEvent, McpWorker};
+use heron_mcp::{inspect_pairing, DesktopChannel, DesktopMaterial, DesktopSnapshot};
+use heron_mcp::{spawn as spawn_mcp_worker, McpCommand, McpEvent, McpWorker};
 
 mod ask;
 mod review;
@@ -28,7 +28,7 @@ use super::widgets::ButtonKind;
 use super::{
     next_char_boundary, offset_from_utf16, offset_to_utf16, previous_char_boundary, HeronApp,
 };
-use heron_mcp::selection_task::SelectionTask;
+use heron_mcp::SelectionTask;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct McpPeerView {
@@ -46,7 +46,7 @@ pub(super) struct McpRequestView {
     pub(super) method: String,
     pub(super) region_id: Option<String>,
     pub(super) include_selected: bool,
-    intent: Option<heron_mcp::selection_task::Intent>,
+    intent: Option<heron_mcp::Intent>,
     pub(super) expires: u64,
 }
 

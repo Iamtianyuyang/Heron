@@ -5,7 +5,7 @@ use crate::session::blocks::selection::block_text;
 pub use checkpoint::ResearchCheckpoint;
 use heron_domain::{CodeAnchor, LinksFile, PageArea, Review};
 use heron_store::sha256_hex;
-use heron_store::workcopy::snapshot::research_copy::checkpoint;
+use heron_store::snapshot::research_copy::checkpoint;
 
 mod range;
 

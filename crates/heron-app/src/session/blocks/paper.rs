@@ -1,4 +1,4 @@
-use heron_store::workspace::CustomPortsState;
+use heron_store::CustomPortsState;
 use heron_store::WorkspaceError;
 
 use super::{

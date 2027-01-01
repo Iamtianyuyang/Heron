@@ -5,8 +5,8 @@ use super::*;
 use crate::app::{design::controls, mcp_selection::area_rect, CenterView};
 use heron_domain::clip;
 use heron_domain::{CodeAnchor, PageArea};
-use heron_mcp::crypto::is_uuid_format;
-use heron_mcp::selection_task::{Intent, SelectionAnswer, SelectionPart, SourceRange, MAX_PARTS};
+use heron_mcp::is_uuid_format;
+use heron_mcp::{Intent, SelectionAnswer, SelectionPart, SourceRange, MAX_PARTS};
 
 mod bindings;
 pub(in crate::app) struct ReviewedBox {

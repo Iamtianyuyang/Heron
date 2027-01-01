@@ -4,14 +4,15 @@ pub mod workcopy;
 pub mod workspace;
 
 pub use db::Database;
+pub use workcopy::snapshot;
 pub use workspace::{
     AnnotationChange, AnnotationColor, AnnotationPoint, AnnotationRect, AnnotationShape,
-    CollapsedPane, HistoryEntity, HistoryEntityKind, HistoryEntry, LoadedRegistry, MarginPosition,
-    PdfAnnotation, PdfAnnotationDraft, ProjectState, ReadingPairPreference, ReadingPosition,
-    ReadingPreferences, ReadingSelection, ReadingState, SidebarLayout, SourceDraft,
-    SourceDraftPath, SplitLayout, StickyAnchor, StickyChange, StickyNote, StrokeMode,
-    WorkspaceConflict, WorkspaceError, YamlExportResult, YamlImportResult, ANNOTATION_PPM,
-    WORKSPACE_SCHEMA_VERSION,
+    CollapsedPane, CustomPortsState, HistoryChanges, HistoryEntity, HistoryEntityKind,
+    HistoryEntry, LoadedRegistry, MarginPosition, PdfAnnotation, PdfAnnotationDraft,
+    PortBindingUpdate, ProjectState, ReadingPairPreference, ReadingPosition, ReadingPreferences,
+    ReadingSelection, ReadingState, SidebarLayout, SourceDraft, SourceDraftPath, SplitLayout,
+    StickyAnchor, StickyChange, StickyNote, StrokeMode, WorkspaceConflict, WorkspaceError,
+    YamlExportResult, YamlImportResult, ANNOTATION_PPM, WORKSPACE_SCHEMA_VERSION,
 };
 
 use std::fs;

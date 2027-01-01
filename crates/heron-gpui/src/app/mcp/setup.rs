@@ -1,6 +1,6 @@
 //! Local connection instructions. Never modify any client configuration.
 use super::*;
-use heron_mcp::crypto::display_path;
+use heron_mcp::display_path;
 use std::path::Path;
 
 const PAIR: &str = "请在当前会话调用 Heron 的 heron_pair_desktop 一次，把返回的原始 JSON 单独放入代码块，保留全部字段。保持这个 MCP 会话，等我在 Heron 确认连接。";

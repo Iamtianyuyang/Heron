@@ -6,7 +6,7 @@ use heron_domain::{
     compare_frame_links, compare_frame_ports, compare_port_bindings, FrameEndpoint, FrameOwner,
     FramePort, FrameSide, LinksFile,
 };
-use heron_store::workspace::{CustomPortsState, PortBindingUpdate};
+use heron_store::{CustomPortsState, PortBindingUpdate};
 
 use super::*;
 

@@ -1,5 +1,5 @@
 use super::*;
-use heron_store::workcopy::snapshot::research_copy::checkpoint;
+use heron_store::snapshot::research_copy::checkpoint;
 use std::path::Path;
 
 pub enum BlockTarget<'a> {

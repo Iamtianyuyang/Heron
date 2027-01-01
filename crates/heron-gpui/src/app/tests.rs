@@ -7290,7 +7290,7 @@ fn pump_mcp_until(
     }
 }
 
-fn wait_mcp_result(server: &heron_mcp::server::Server, request_id: &str) -> serde_json::Value {
+fn wait_mcp_result(server: &heron_mcp::Server, request_id: &str) -> serde_json::Value {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
         if let Ok(result) = server.channel().result(request_id) {
@@ -7308,7 +7308,7 @@ fn wait_mcp_result(server: &heron_mcp::server::Server, request_id: &str) -> serd
 fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let (app, cx) = open_project_window(cx, &fixture);
-    let server = heron_mcp::server::Server::new(fixture.project.clone(), &fixture.data, false)
+    let server = heron_mcp::Server::new(fixture.project.clone(), &fixture.data, false)
         .expect("start in-process MCP server");
     let receipt = server
         .channel()

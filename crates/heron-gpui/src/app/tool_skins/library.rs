@@ -11,7 +11,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
-use heron_app::settings;
+use heron_app::{load_tool_style, save_tool_style};
 
 use super::{decode, decode_import, Pack, BUILTINS, MAX_BYTES};
 
@@ -79,7 +79,7 @@ impl Library {
     /// managed file is still readable and decodable.
     pub(in crate::app) fn load(dir: &Path, index: usize) -> Self {
         let (selected, digest) =
-            settings::load_tool_style(dir, index).unwrap_or_else(|_| ("brass".to_string(), None));
+            load_tool_style(dir, index).unwrap_or_else(|_| ("brass".to_string(), None));
         let (custom, custom_pack) = match digest {
             Some(digest) if valid_digest(&digest) => {
                 match read_pack(&custom_path(dir, &digest), index) {
@@ -123,7 +123,7 @@ impl Library {
     pub(in crate::app) fn choose(&mut self, dir: &Path, key: &str) -> Result<(), String> {
         match key {
             "plain" => {
-                settings::save_tool_style(dir, self.index, "plain", self.custom.as_deref())
+                save_tool_style(dir, self.index, "plain", self.custom.as_deref())
                     .map_err(|error| error.to_string())?;
                 self.key = "plain".to_string();
                 self.pack = None;
@@ -137,7 +137,7 @@ impl Library {
                     return Err("自定义皮肤摘要无效".to_string());
                 }
                 let (_, pack) = read_pack(&custom_path(dir, &digest), self.index)?;
-                settings::save_tool_style(dir, self.index, "custom", Some(&digest))
+                save_tool_style(dir, self.index, "custom", Some(&digest))
                     .map_err(|error| error.to_string())?;
                 self.key = "custom".to_string();
                 self.pack = Some(pack);
@@ -147,7 +147,7 @@ impl Library {
                     return Err(format!("未知皮肤：{other}"));
                 };
                 let pack = result?;
-                settings::save_tool_style(dir, self.index, other, self.custom.as_deref())
+                save_tool_style(dir, self.index, other, self.custom.as_deref())
                     .map_err(|error| error.to_string())?;
                 self.key = other.to_string();
                 self.pack = Some(pack);
@@ -193,7 +193,7 @@ impl Library {
             }
             Err(error) => return Err(format!("无法保存皮肤图片: {error}")),
         }
-        settings::save_tool_style(dir, self.index, "custom", Some(&digest))
+        save_tool_style(dir, self.index, "custom", Some(&digest))
             .map_err(|error| error.to_string())?;
         self.key = "custom".to_string();
         self.pack = Some(pack);
@@ -302,7 +302,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), &b"not the atlas"[..]);
         assert!(library.custom.is_none());
         assert_eq!(
-            settings::load_tool_style(dir.path(), 0).unwrap(),
+            load_tool_style(dir.path(), 0).unwrap(),
             ("brass".to_string(), None)
         );
     }
@@ -318,11 +318,11 @@ mod tests {
         };
         library.choose(dir.path(), "sage").unwrap();
         assert_eq!(
-            settings::load_tool_style(dir.path(), 2).unwrap(),
+            load_tool_style(dir.path(), 2).unwrap(),
             ("sage".to_string(), None)
         );
         assert_eq!(
-            settings::load_tool_style(dir.path(), 0).unwrap(),
+            load_tool_style(dir.path(), 0).unwrap(),
             ("brass".to_string(), None)
         );
         assert_eq!(Library::load(dir.path(), 2).key, "sage");
