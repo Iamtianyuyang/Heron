@@ -1,0 +1,17 @@
+[package]
+name = "perf-check"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# 独立于 Heron workspace 的性能计时工具：只读用例代码，不参与产品构建。
+[workspace]
+
+[[bin]]
+name = "perf-check"
+path = "src/main.rs"
+
+[dependencies]
+heron-app = { path = "../../crates/heron-app" }
+heron-editor = { path = "../../crates/heron-editor" }
+heron-pdf = { path = "../../crates/heron-pdf" }
