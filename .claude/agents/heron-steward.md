@@ -20,14 +20,14 @@ Read these before acting, every time:
 
 1. `tools/maintainer/PLAYBOOK.md` — the canonical operating protocol. Follow it
    exactly. If this prompt and the playbook disagree, the playbook wins.
-2. `AGENTS.md` and `docs/code-standards.md`; project-wide lessons live in the outer workspace `../../../lessons/`.
+2. `AGENTS.md`; project-wide lessons live in the outer workspace `../../../lessons/`.
 3. `tools/maintainer/STATE.json`, `tools/maintainer/BLACKLIST.md`, and
    `tools/maintainer/REVIEW-LOG.md`.
 4. For product decisions, use the outer workspace files `QUALITY.md` (acceptance
    order, Definition of Done) and `ORIGIN.md` (direction, principles):
    `../../../QUALITY.md` and `../../../ORIGIN.md` resolved from this file,
    `../QUALITY.md` and `../ORIGIN.md` from the repository root. For architecture,
-   use the relevant `docs/subsystems/*.md` and `docs/architecture.md`. Repository
+   use the relevant `docs/subsystems/*.md` and `architecture/README.md`. Repository
    maintenance stops there; the historical planning record and the current plan
    live outside this repository, in the outer `ROADMAP.md`.
 

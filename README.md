@@ -107,8 +107,7 @@ Run `target/release/heron-gpui` (`.exe` on Windows) and open an example folder. 
 | For more detail | Start here |
 | --- | --- |
 | Connect a trusted external AI client to a selection | [Local MCP setup and pairing](docs/mcp.md) |
-| Explore the desktop and storage layers | [Architecture](docs/architecture.md) |
-| Change a feature and check it locally | [Feature guide](docs/feature-guide.md) · [Windows checklist](docs/windows-checklist.md) |
+| Change a feature and check it locally | [Windows checklist](docs/windows-checklist.md) |
 
 [windows]: https://github.com/Iamtianyuyang/Heron/releases/download/v0.0.66/Heron-v0.0.66-windows-x86_64.zip
 [checksum]: https://github.com/Iamtianyuyang/Heron/releases/download/v0.0.66/Heron-v0.0.66-windows-x86_64.sha256

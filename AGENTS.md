@@ -69,22 +69,19 @@ and keep the screenshots and logs as evidence.
 
 ## Changing the app
 
-- Read [the migration reference](docs/migration/rust-gpui-sqlite.md) for the
-  target architecture and acceptance gates, [the feature guide](docs/feature-guide.md)
-  for the layers a change touches, before changing
-  code.
+- Read [the subsystem references](docs/subsystems/README.md) for the behavior a
+  change touches and follow its source links before changing code. A page that
+  still names Tauri, Vue or WebView describes the removed legacy baseline; the
+  Rust + GPUI implementation is the only source of truth.
 - UI: follow [the visual standard](docs/visual-system.md) — shared metrics, the
   visual contract, then true fullscreen on the primary display first and the
   listed larger and windowed sizes after. The [local MCP server](docs/mcp.md)
   exposes it at `heron://design/standards`. For visible changes read
   [Design](docs/DESIGN.md) and confirm each one in a running desktop instance.
-- Code: [code standards](docs/code-standards.md), including
-  [project layout and code placement](docs/code-standards.md#project-layout-and-code-placement)
-  and its untrusted-input, VCS metadata, UTF-8 tail and UI interaction rules.
-- Subsystems: read [the subsystem references](docs/subsystems/README.md) and
-  [architecture](docs/architecture.md), and verify the linked source. A page that
-  still names Tauri, Vue or WebView describes the removed legacy baseline; the
-  Rust + GPUI implementation is the only source of truth.
+- Code: [architecture/README.md](architecture/README.md) records which file each
+  layer owns, and
+  `cargo run -q --manifest-path tools/layers-check/Cargo.toml -- --strict`
+  enforces it. A crate's public boundary is its `Cargo.toml`.
 - Broken behavior: [the bug-fix workflow](docs/bug-fix.md), starting from the
   affected subsystem reference with a regression test that fails without the fix.
 - Plugins: [the plugin protocol](docs/plugin-spec.md). Plugins add external

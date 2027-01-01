@@ -1,6 +1,6 @@
 # Heron desktop visual standard
 
-> **Migration note:** these visual and interaction requirements remain the product standard while the desktop UI moves from Vue/WebView to Rust + GPUI. DOM/WebView-specific mechanisms and test instructions in this page describe the legacy baseline until the equivalent GPUI implementation and checks are recorded in [the migration reference](migration/rust-gpui-sqlite.md).
+> **Migration note:** these visual and interaction requirements remain the product standard while the desktop UI moves from Vue/WebView to Rust + GPUI. DOM/WebView-specific mechanisms and test instructions in this page describe the legacy baseline until the equivalent GPUI implementation and checks are recorded in the subsystem reference.
 
 A background suggestion must preserve the reader's selection, both scroll positions, file and keyboard focus. Show an optional read-only overlay in the source pane only for the same active formula, after verifying local content. Use a dashed line and a visible **候选 · 待确认** label. Never add an unreviewed item to the solid-line layer. Keep 12 px around the preview, wrap long lines, and limit height to 55% of the pane or 340 px, whichever is smaller. Escape dismisses the preview. Scrolling, changing the selection, editing, leaving the window or losing space reduces it to a passive status. Quiet and batch modes never show the overlay.
 

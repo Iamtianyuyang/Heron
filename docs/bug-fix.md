@@ -66,7 +66,7 @@ For a desktop or network bug, also use the real entry point and inspect the prod
 ## 7. Learn from it
 
 - If the fix reveals a repeatable mistake, add a rule, why, and evidence as a lesson in the outer workspace `../../lessons/`.
-- When the same lesson appears in three separate fixes, move it into [code standards](code-standards.md).
+- When the same lesson appears in three separate fixes, promote it to a rule in `AGENTS.md`.
 - Re-check the subsystem reference and its source links after the fix.
 
 ## Current constraints

@@ -1,6 +1,6 @@
 # Windows verification checklist
 
-> **Migration status:** this checklist currently covers the legacy Tauri 2 + Vue 3 baseline in its WebView2 window. A Rust + GPUI + SQLite target passes only through real GPUI-window and benchmark checks defined in [the migration gates](migration/rust-gpui-sqlite.md#acceptance-gates); WebView2 results are not GPUI evidence.
+> **Migration status:** this checklist currently covers the legacy Tauri 2 + Vue 3 baseline in its WebView2 window. A Rust + GPUI + SQLite target passes only through real GPUI-window and benchmark checks that the Rust + GPUI harness runs; WebView2 results are not GPUI evidence.
 
 For current GPUI acceptance, box a paper passage and source lines, connect them, reopen the project and follow the saved link in both directions.
 

@@ -3,7 +3,7 @@
 This is the canonical operating protocol for the Heron Steward.
 Read it before triaging an issue, reviewing a pull request, publishing a release,
 or processing Discord feedback. Product direction and the current plan live in
-the outer workspace (`../../ORIGIN.md`, `../../ROADMAP.md`, `../../QUALITY.md`);
+the outer workspace (`../../../ORIGIN.md`, `../../../ROADMAP.md`, `../../../QUALITY.md`);
 this playbook stops at repository maintenance. It is written in English
 per project documentation rules; public reply templates are in Chinese because
 the contributor audience is Chinese-speaking.
@@ -58,7 +58,7 @@ record. An automated change that cannot be verified is worse than no change.
 10. **Write it down.** Every review incident, missed check, bad merge, or
     repeated contributor problem becomes a lesson in the outer workspace
     `../../../lessons/` (rule, why,
-    evidence). Repeated lessons move into `docs/code-standards.md`.
+    evidence). Repeated lessons move into `AGENTS.md` as a rule.
 
 ## Cadence
 
@@ -95,9 +95,9 @@ Read the issue, its comments, and the linked code. Classify into one of:
 An issue is worth implementing when all of these are true:
 
 - It describes a real user problem, not a preference for another product's UI.
-- It fits the product principles in the outer [`ORIGIN.md`](../../ORIGIN.md)
+- It fits the product principles in the outer `ORIGIN.md`
   (local-first, user-initiated, provenance, quiet focused work) and the
-  acceptance order in the outer [`QUALITY.md`](../../QUALITY.md).
+  acceptance order in the outer `QUALITY.md`.
 - The scope is small enough to verify end to end in one change, or can be split
   into independently verifiable slices.
 - It has acceptance criteria that can be tested in code and, for UI, in a real

@@ -1,6 +1,6 @@
 # Linux CI
 
-> **Status:** the Linux CI jobs validate the Rust + GPUI workspace. The Tauri 2 + Vue 3 packaging jobs were removed with that baseline on 2026-12-25, so there is no Linux package artifact any more; add one when a GPUI packaging path exists (see [the migration acceptance gates](migration/rust-gpui-sqlite.md#acceptance-gates)).
+> **Status:** the Linux CI jobs validate the Rust + GPUI workspace. The Tauri 2 + Vue 3 packaging jobs were removed with that baseline on 2026-12-25, so there is no Linux package artifact any more; add one when a GPUI packaging path exists (no acceptance gate covers Linux packaging yet).
 
 The [CI workflow](../.github/workflows/ci.yml) runs one job on GitHub's Ubuntu 24.04 runner, plus the Windows `check` job. Go, Rust and Python are pinned to the versions used for verification: Go `1.26.11`, Rust `1.100.1` and Python `3.13.18`. The Rust toolchain action is pinned to a full commit SHA and receives the Rust version explicitly. No job uses `continue-on-error`, and no job runs a Node or frontend step.
 

@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# 把 docs/architecture-zh.tex 编译为 PDF，并投放到外层 deliverables/。
+# 把 docs/architecture-zh.tex 编译为 PDF，产物留在 docs/build/（已进 .gitignore，不入库）。
 # 用法（在 Git Bash 中，任意目录均可）：
 #     bash docs/build-pdf.sh
 # 产物：
 #     docs/build/heron-architecture-zh.pdf
-#     ../deliverables/heron-architecture-zh.pdf
 set -euo pipefail
 
 # 切到本脚本所在目录（docs/），使相对路径不依赖调用者的当前目录。
@@ -13,7 +12,6 @@ cd "$(dirname "$0")"
 SOURCE="architecture-zh.tex"
 OUTNAME="heron-architecture-zh"          # 决定产物名：<OUTNAME>.pdf
 BUILD="build"
-TARGET="../../deliverables/${OUTNAME}.pdf"  # 相对仓库根是 ../deliverables/，本脚本在 docs/ 里运行
 
 # 固定 PDF 元数据里的时间戳，使同一份源文件重复编译得到完全相同的字节，
 # 重复跑不会把已入库的 PDF 改成另一个文件。需要真实时间时可以自行覆盖。
@@ -45,11 +43,7 @@ if [ ! -s "$BUILD/${OUTNAME}.pdf" ]; then
   exit 1
 fi
 
-mkdir -p "$(dirname "$TARGET")"
-cp -f "$BUILD/${OUTNAME}.pdf" "$TARGET"
-
 echo "生成：$BUILD/${OUTNAME}.pdf（$(wc -c < "$BUILD/${OUTNAME}.pdf") 字节）"
-echo "投放：$TARGET（$(wc -c < "$TARGET") 字节）"
 
 # 成功后清掉中间产物，只留 PDF。失败时 set -e 已提前退出，日志留在 build/ 里供排查。
 rm -f "$BUILD/${OUTNAME}.aux" "$BUILD/${OUTNAME}.toc" "$BUILD/${OUTNAME}.log" "$BUILD/${OUTNAME}.tex"

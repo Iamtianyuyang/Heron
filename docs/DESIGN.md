@@ -1,6 +1,6 @@
 # Design
 
-Start with the acceptance order in the outer workspace [`QUALITY.md`](../../QUALITY.md). The [desktop visual standard](visual-system.md) sets typography, dimensions, spacing, interaction targets and review sizes. The examples below include legacy components and retained surfaces. Check [native coverage](migration/parity.md#status-rules) separately.
+Start with the acceptance order in the outer workspace [`QUALITY.md`](../../QUALITY.md). The [desktop visual standard](visual-system.md) sets typography, dimensions, spacing, interaction targets and review sizes. The examples below include legacy components and retained surfaces. Check that against the running GPUI implementation, not the legacy examples.
 
 ## Surface and stance
 
