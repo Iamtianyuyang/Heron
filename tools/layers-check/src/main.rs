@@ -15,6 +15,8 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
+mod inventory;
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum Layer {
     Infrastructure,
@@ -78,14 +80,14 @@ impl Report {
     }
 }
 
-fn read_text(path: &Path) -> String {
+pub(crate) fn read_text(path: &Path) -> String {
     match fs::read(path) {
         Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
         Err(_) => String::new(),
     }
 }
 
-fn normalise(root: &Path, path: &Path) -> String {
+pub(crate) fn normalise(root: &Path, path: &Path) -> String {
     let relative = path.strip_prefix(root).unwrap_or(path);
     let mut out = String::new();
     for part in relative.components() {
@@ -478,6 +480,7 @@ fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
     let mut root = std::env::current_dir().unwrap_or_default();
     let mut classify_mode = false;
+    let mut inventory_mode = false;
     let mut strict = false;
     let mut baseline_mode = false;
     let mut baseline_write = false;
@@ -490,6 +493,7 @@ fn main() -> ExitCode {
                 }
             }
             "--classify" => classify_mode = true,
+            "--inventory" => inventory_mode = true,
             "--strict" => strict = true,
             "--baseline" => baseline_mode = true,
             "--baseline-write" => baseline_write = true,
@@ -503,6 +507,7 @@ fn main() -> ExitCode {
                 println!(
                     "用法: layers-check [--root DIR] [--classify] [--strict] [--limit N]\n\
                      --classify  重新生成 architecture/files.tsv（判定依据写在第四列）\n\
+                     --inventory 生成 architecture/modules.tsv（文件体量、深层导入、依赖环、孤儿文件）\n\
                      --strict    归位差距也算失败（迁移完成后在 CI 使用）\n\
                      --selftest  在临时目录造一棵小树，验证反向依赖能被报出来\n\
                      --baseline       只拦基线之外的新违规（CI 使用）\n\
@@ -521,6 +526,14 @@ fn main() -> ExitCode {
     let rules = load_rules(&root, &mut report);
     let mut files = Vec::new();
     walk_sources(&root, &mut files);
+
+    if inventory_mode {
+        if rules.is_empty() {
+            eprintln!("未读取到任何规则，确认 --root 指向 Heron 仓库根目录");
+            return ExitCode::from(2);
+        }
+        return inventory::run(&root, &files, strict);
+    }
 
     if rules.is_empty() {
         eprintln!("未读取到任何规则，确认 --root 指向 Heron 仓库根目录");

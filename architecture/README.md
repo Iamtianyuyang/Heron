@@ -14,7 +14,7 @@
 依赖方向只有一条：`presentation → application → infrastructure`。反向引用、循环引用都是违规。
 确实需要两边共用的类型，下沉到最低层，不靠互相引用凑合。
 
-## 四张表 + 一份基线
+## 五张表 + 一份基线
 
 | 文件 | 回答的问题 | 谁维护 |
 | --- | --- | --- |
@@ -22,6 +22,7 @@
 | `zones.tsv` | 某个**目录**的代码**实际在做**哪一层的事 | 新增目录时补，改职责时改 |
 | `overrides.tsv` | 某个**文件**是所在目录的例外（含 `*/view.rs` 这类后缀规则） | 有例外时补 |
 | `files.tsv` | 每个文件最终判定成哪一层、依据是什么（**生成物，勿手改**） | `--classify` 生成 |
+| `modules.tsv` | 每个文件多少行、哪些跨 crate 引用越过了公开面、有没有依赖环和孤儿文件（**生成物，勿手改**） | `--inventory` 生成 |
 | `baseline.tsv` | 已经存在的违规清单（CI 只拦新增） | `--baseline-write` 生成，修好一条删一行 |
 
 判定顺序：`overrides.tsv` → `zones.tsv` → `layers.tsv`。
@@ -36,6 +37,12 @@ cargo run --quiet --manifest-path tools/layers-check/Cargo.toml
 
 # 重新生成 files.tsv（改了 zones/overrides/layers 之后）
 cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --classify
+
+# 重新生成 modules.tsv（文件体量、跨 crate 深层导入、依赖环、孤儿文件）
+cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --inventory
+
+# 模块边界门禁：超过 800 行、深层导入、依赖环、孤儿文件任一出现即失败
+cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --inventory --strict
 
 # 全量拦截，含归位差距（CI 使用；基线已清空）
 cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
@@ -52,6 +59,38 @@ cargo run --quiet --manifest-path tools/layers-check/Cargo.toml -- --strict
 
 工具是独立 crate（`tools/layers-check`，零第三方依赖），不参与主 workspace 的构建，
 `cargo test --workspace` 不会因为它在多花时间。
+
+## 模块边界审计（`--inventory`）
+
+`AGENTS.md` 的「Module boundaries」四条原则里，能机械检查的部分由 `--inventory` 输出到
+`modules.tsv`：
+
+| 检查项 | 口径 |
+| --- | --- |
+| 文件体量 | 每个源码文件的行数（含空行），按 400 / 600 / 800 / 1000 分档 |
+| 单一公开入口 | 跨 crate 引用只能落在目标 crate `lib.rs` 用 `pub use` 重导出的名字，或根级 `pub fn`／`struct`／`enum`／`trait`／`const`／`static`／`type` 上。`pub mod x;` 暴露的模块路径属于实现细节，越过它就算深层导入 |
+| 有向无环依赖 | 从各 crate `Cargo.toml` 的依赖声明建图，深度优先找环 |
+| 单一入口（模块级） | `src/` 里没有任何 `mod` 声明指向的文件是孤儿 |
+
+**当前实测**（589 个源码文件，`tools/` 下两个检查器也算在内）：
+
+| 指标 | 数量 |
+| --- | --- |
+| 超过 600 行 | 60 |
+| 超过 800 行 | 42 |
+| 超过 1000 行 | 33 |
+| 跨 crate 深层导入 | 241 |
+| crate 依赖环 | 0 |
+| 未声明文件 | 0 |
+
+241 条深层导入集中在 `heron_domain::links` 99、`heron_app::settings` 43、`heron_domain::paths` 21、
+`heron_app::session` 15、`heron_store::workcopy` 12、`heron_domain::selection` 10、
+`heron_app::inspector` 9。其中 68 条的目标名在 crate 根上本来就有重导出，改引用即可；
+其余 173 条（52 个不同路径）要先在对应 `lib.rs` 补 `pub use`。
+
+整改顺序：先补重导出、只改引用路径，按 crate 一提交；再按体量清单拆文件。门禁暂不接
+`--strict`——现在 42 个文件超 800 行、241 条深层导入，接上就是全红；清到 0 之后再把
+`--inventory --strict` 加进 CI。
 
 ## 检查报三类问题
 
