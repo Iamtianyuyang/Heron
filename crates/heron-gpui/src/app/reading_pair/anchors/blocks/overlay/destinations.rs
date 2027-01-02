@@ -4,12 +4,24 @@ use super::*;
 impl HeronApp {
     /// A destination outside the open file names its file, never a fake range.
     pub(in crate::app) fn other_code_label(path: &str, line: u32) -> String {
-        let name = path.rsplit(['/', '\\']).next().unwrap_or_default();
+        let mut parts = path.rsplit(['/', '\\']);
+        let name = parts.next().unwrap_or_default();
+        let parent = parts.next().unwrap_or_default();
         let count = name.chars().count();
         let tail: String = if count <= 12 {
             name.to_owned()
         } else {
-            format!("…{}", name.chars().skip(count - 11).collect::<String>())
+            let short: String = name.chars().skip(count - 11).collect();
+            // 同名文件在不同目录时，只留文件名尾巴会变成一样的标签；但同一目录下
+            // 的多个行号并不需要再重复一遍目录前缀，那只会挤掉可读的文件名。
+            let folder: String = parent.chars().take(4).collect();
+            let folder_repeats_name =
+                !folder.is_empty() && name.chars().take(folder.chars().count()).eq(folder.chars());
+            if folder.is_empty() || folder_repeats_name {
+                format!("…{short}")
+            } else {
+                format!("{folder}…{short}")
+            }
         };
         format!("{tail} L{line}")
     }
@@ -143,5 +155,26 @@ impl HeronApp {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_duplicate_filenames_keep_a_folder_hint() {
+        let first = HeronApp::other_code_label("src/flash_attn/flash_triton.py", 139);
+        let second = HeronApp::other_code_label("src/cuda/flash_triton.py", 843);
+        assert_ne!(first, second);
+        assert!(first.ends_with("L139"));
+        assert!(second.ends_with("L843"));
+        assert!(
+            first.len() <= 28 && second.len() <= 28,
+            "{first} / {second}"
+        );
+        // 同一目录的多个行号不加前缀，把宽度留给文件名本身。
+        let same = HeronApp::other_code_label("src/flash_attn/flash_triton.py", 900);
+        assert!(same.starts_with('…'), "{same}");
     }
 }

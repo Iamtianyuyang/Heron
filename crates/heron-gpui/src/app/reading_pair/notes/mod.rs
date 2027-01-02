@@ -97,15 +97,17 @@ impl HeronApp {
         } else if matches!(edit.target, CanvasNoteTarget::Sticky { .. }) {
             if self.sticky_pending() {
                 "正在保存便签"
+            } else if edit.confirm_cancel {
+                "再按 Esc 放弃修改 · Ctrl+S 保存"
             } else {
-                "便签 · Ctrl+S 保存"
+                "便签 · Ctrl+S / Ctrl+Enter 保存，Esc 取消"
             }
         } else if edit.text.is_empty() && !edit.original.is_empty() {
             "保存后移除批注"
         } else if matches!(edit.target, CanvasNoteTarget::RegionSummary { .. }) {
-            "原文批注 · Ctrl+S 保存"
+            "原文批注 · Ctrl+S / Ctrl+Enter 保存"
         } else {
-            "关联批注 · Ctrl+S 保存"
+            "关联批注 · Ctrl+S / Ctrl+Enter 保存"
         };
         Some(
             gpui::canvas(

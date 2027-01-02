@@ -24,8 +24,32 @@ fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppCon
     pump_mcp_until(cx, &app, |app| app.mcp_ui.error.is_some());
     app.read_with(&*cx, |app, _| {
         assert!(app.mcp_ui.checked.is_none());
-        assert!(app.mcp_ui.error.as_deref().unwrap().contains("配对凭据"));
+        let error = app.mcp_ui.error.as_deref().unwrap();
+        assert!(error.contains("不是有效的配对 JSON"), "{error}");
+        assert!(error.contains("完整原始 JSON"), "{error}");
     });
+
+    // 出错后输入框里还留着旧内容，用户必须能点回去改，而不是只能重开面板。
+    app.update_in(cx, |app, window, cx| {
+        app.mcp_ui.field.clear_input_focus();
+        window.focus(&app.root_focus, cx);
+    });
+    click_inside(cx, "mcp-receipt-input", "mcp-panel");
+    app.read_with(&*cx, |app, _| {
+        assert_eq!(app.mcp_ui.field.active, Some(super::mcp::McpField::Receipt));
+    });
+    app.update_in(cx, |app, window, _| {
+        assert!(app.mcp_focus.is_focused(window));
+    });
+
+    // 真实键盘路径也要能用：Ctrl+A 选中后退格清空，而不是被文档编辑器截走。
+    cx.simulate_keystrokes("ctrl-a");
+    app.read_with(&*cx, |app, _| {
+        assert_eq!(app.mcp_ui.field.anchor, Some(0));
+        assert_eq!(app.mcp_ui.field.cursor, app.mcp_ui.receipt.len());
+    });
+    cx.simulate_keystrokes("backspace");
+    app.read_with(&*cx, |app, _| assert!(app.mcp_ui.receipt.is_empty()));
 
     click_inside(cx, "mcp-receipt-input", "mcp-panel");
     app.update_in(cx, |app, window, cx| {
@@ -120,6 +144,18 @@ fn mcp_desktop_pairing_approval_decline_audit_and_disconnect(cx: &mut TestAppCon
     });
     assert!(server.channel().result(&declined_id).is_err());
 
+    click_inside(cx, "mcp-disconnect", "mcp-panel");
+    app.read_with(&*cx, |app, _| {
+        assert!(app.mcp_ui.confirm_disconnect);
+        assert!(app.mcp_ui.connected.is_some());
+    });
+    click_inside(cx, "mcp-disconnect-cancel", "mcp-panel");
+    app.read_with(&*cx, |app, _| {
+        assert!(!app.mcp_ui.confirm_disconnect);
+        assert!(app.mcp_ui.connected.is_some());
+        assert_eq!(app.mcp_ui.status.as_deref(), Some("已保留当前连接。"));
+    });
+    click_inside(cx, "mcp-disconnect", "mcp-panel");
     click_inside(cx, "mcp-disconnect", "mcp-panel");
     // 断开是先拆连接、后写状态文案，只等 connected 会撞上一个还没更新的 status。
     pump_mcp_until(cx, &app, |app| {

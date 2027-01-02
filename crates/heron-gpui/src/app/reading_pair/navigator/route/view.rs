@@ -483,7 +483,7 @@ impl HeronApp {
                         self.page_frames().next().is_some(),
                         self.page_links().next().is_some(),
                     ) {
-                        (_, true) => "  ·  点选原文框查看对照",
+                        (_, true) => "  ·  点选原文块查看对照",
                         (true, false)
                             if self.session.as_ref().is_some_and(|s| {
                                 s.registry()
@@ -493,13 +493,13 @@ impl HeronApp {
                                     .any(|b| b.code.path == pair.path)
                             }) =>
                         {
-                            "  ·  拖动圆点连接两处"
+                            "  ·  拖动圆点连接原文块与代码块"
                         }
                         (true, false) => "  ·  选中源码，点「建代码块」",
-                        _ => "  ·  框选论文段落，点「保留为块」",
+                        _ => "  ·  框选论文原文，点「保留为块」",
                     }
                 } else {
-                    "  ·  选中原文，关联对应代码"
+                    "  ·  选中论文原文，关联对应代码块"
                 })
                 .into_any_element(),
         }

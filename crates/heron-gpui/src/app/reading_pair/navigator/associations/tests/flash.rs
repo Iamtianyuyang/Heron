@@ -441,7 +441,10 @@ fn check_headings(app: &gpui::Entity<HeronApp>, view: &mut VisualTestContext) {
         seam.right() <= label.left() && label.size.width > px(0.),
         "{label:?}"
     );
-    assert!(label.right() <= lines.left());
+    assert!(
+        label.right() <= lines.left(),
+        "file {label:?} overlaps range {lines:?} at seam {seam:?} in {root:?}"
+    );
     // Wide headers keep both identifiers; on the narrow tier the seam keeps
     // its reserved title width and the symbol truncates away instead.
     if source.size.width >= px(560.) {

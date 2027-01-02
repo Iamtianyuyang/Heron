@@ -240,7 +240,7 @@ impl HeronApp {
             self.stickies.selected = id;
             self.status = Status {
                 tone: Tone::Info,
-                message: "编辑便签 · Ctrl+S 保存，Esc 取消".into(),
+                message: "编辑便签 · Ctrl+S 或 Ctrl+Enter 保存，Esc 取消".into(),
             };
         }
     }

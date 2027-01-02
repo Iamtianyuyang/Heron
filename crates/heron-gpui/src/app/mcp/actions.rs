@@ -142,6 +142,7 @@ impl HeronApp {
             session: peer.session.clone(),
             persistent: peer.persistent,
             label: name,
+            offer_expires: 0,
         };
         let worker = match spawn_mcp_worker(channel, runtime, mcp_error_message) {
             Ok(worker) => worker,
@@ -168,6 +169,7 @@ impl HeronApp {
         self.mcp_ui.last_audit_seq = 0;
         self.mcp_ui.busy = false;
         self.mcp_ui.error = None;
+        self.mcp_ui.confirm_disconnect = false;
         self.mcp_ui.status = Some("等待客户端确认连接…".to_string());
         let generation = self.mcp_generation;
         cx.spawn(async move |this, cx| loop {
@@ -292,6 +294,7 @@ impl HeronApp {
     pub(crate) fn mcp_clear_connection(&mut self) {
         self.mcp_ui.runtime_token = 0;
         self.mcp_ui.busy = false;
+        self.mcp_ui.confirm_disconnect = false;
         self.mcp_ui.connected = None;
         self.mcp_ui.task = None;
         self.mcp_ui.request = None;

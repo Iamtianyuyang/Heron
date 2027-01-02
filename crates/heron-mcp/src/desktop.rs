@@ -115,6 +115,7 @@ pub struct DesktopPairing {
     receipt: DesktopReceipt,
     spki: Vec<u8>,
     folder_id: FileId,
+    offer_expires: u64,
 }
 
 mod channel;

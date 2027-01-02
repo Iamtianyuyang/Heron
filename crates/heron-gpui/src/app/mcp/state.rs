@@ -8,6 +8,8 @@ pub(crate) struct McpPeerView {
     pub(crate) session: String,
     pub(crate) persistent: bool,
     pub(crate) label: String,
+    /// 配对 offer 的到期时间（毫秒）；已连接后的视图不再需要倒计时。
+    pub(crate) offer_expires: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -81,6 +83,7 @@ pub(crate) struct McpUiState {
     pub(crate) last_audit_seq: u64,
     pub(crate) status: Option<String>,
     pub(crate) error: Option<String>,
+    pub(crate) confirm_disconnect: bool,
     pub(crate) operation: u64,
     pub(crate) runtime_token: u64,
     pub(crate) worker: Option<McpWorker>,
@@ -211,13 +214,31 @@ pub(crate) fn compact_identifier(value: &str) -> String {
 
 pub(crate) fn mcp_error_message(error: &str) -> String {
     let lower = error.to_ascii_lowercase();
-    if lower.contains("pairing receipt")
-        || lower.contains("signing key")
-        || lower.contains("another project")
-        || lower.contains("signed offer")
-        || lower.contains("channel")
+    if lower.contains("belongs to another project") {
+        "这份配对属于另一个项目。请在当前项目里重新运行 heron_pair_desktop，再粘贴新的 JSON。"
+            .to_string()
+    } else if lower.contains("does not match its signing key") {
+        "配对 JSON 的指纹与签名密钥不一致，内容可能被改动过。请重新运行 heron_pair_desktop。"
+            .to_string()
+    } else if lower.contains("offer has expired") {
+        "配对信息已超过两分钟有效期。请让外部 AI 重新运行 heron_pair_desktop，再核对新的 JSON。"
+            .to_string()
+    } else if lower.contains("offer is unavailable or changed")
+        || lower.contains("connection or pairing changed")
+        || lower.contains("channel folder changed")
     {
-        "配对凭据无效、已过期或不属于当前项目。请重新运行 heron_pair_desktop。".to_string()
+        "配对通道已失效或已更换。请重新运行 heron_pair_desktop，并把新的 JSON 整段粘贴回来。"
+            .to_string()
+    } else if lower.contains("offer is missing")
+        || lower.contains("invalid mcp pairing offer")
+        || lower.contains("offer signature is invalid")
+    {
+        "配对信息不完整或签名无效。请粘贴 heron_pair_desktop 返回的完整 JSON，不要只复制一部分。"
+            .to_string()
+    } else if lower.contains("invalid mcp pairing receipt") || lower.contains("pairing receipt") {
+        "粘贴的内容不是有效的配对 JSON。请粘贴 heron_pair_desktop 返回的完整原始 JSON。".to_string()
+    } else if lower.contains("signing key") {
+        "配对密钥格式不正确。请重新运行 heron_pair_desktop 生成新的 JSON。".to_string()
     } else if lower.contains("not established yet") {
         "客户端尚未确认连接，请稍后重试。".to_string()
     } else if lower.contains("no active mcp request") || lower.contains("no active desktop task") {
@@ -228,5 +249,45 @@ pub(crate) fn mcp_error_message(error: &str) -> String {
         "当前已有一个任务在等待客户端处理。".to_string()
     } else {
         format!("MCP 操作失败：{error}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::mcp_error_message;
+
+    #[test]
+    fn pairing_failures_name_the_actual_problem_and_next_step() {
+        let cases = [
+            ("pairing receipt belongs to another project", "另一个项目"),
+            (
+                "identity does not match its signing key",
+                "与签名密钥不一致",
+            ),
+            ("MCP pairing offer has expired", "两分钟有效期"),
+            (
+                "MCP pairing offer is unavailable or changed",
+                "通道已失效或已更换",
+            ),
+            (
+                "MCP channel folder changed. Reconnect from the desktop.",
+                "通道已失效或已更换",
+            ),
+            (
+                "invalid MCP pairing receipt: missing field",
+                "不是有效的配对 JSON",
+            ),
+        ];
+        for (raw, expected) in cases {
+            let message = mcp_error_message(raw);
+            assert!(
+                message.contains(expected),
+                "{raw:?} produced {message:?}, missing {expected:?}"
+            );
+            assert!(
+                !message.starts_with("MCP 操作失败"),
+                "{raw:?} fell through to the generic message"
+            );
+        }
     }
 }

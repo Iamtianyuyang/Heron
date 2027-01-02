@@ -18,9 +18,10 @@ pub(super) enum Stroke {
 /// Auto/Focus 的渐进可见度：不改变几何与命中，只改变墨色深浅。
 pub(super) const SELECTED_OPACITY: f32 = 0.90;
 pub(super) const HOVERED_OPACITY: f32 = 0.76;
-pub(super) const RELATED_OPACITY: f32 = 0.42;
+pub(super) const RELATED_OPACITY: f32 = 0.55;
 pub(super) const FAINT_OPACITY: f32 = 0.16;
-pub(super) const SPARSE_OPACITY: f32 = 0.55;
+/// 静息线仍需可辨认：低密度视图不再把线压到接近纸色。
+pub(super) const SPARSE_OPACITY: f32 = 0.72;
 pub(super) const FAINT_WIDTH: f32 = 1.;
 pub(super) const CROWDED_WIRES: usize = 4;
 pub(super) const OMITTED_WIRES: usize = 9;

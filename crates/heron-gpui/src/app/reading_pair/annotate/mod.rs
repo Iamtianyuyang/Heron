@@ -65,8 +65,12 @@ pub(in crate::app) struct State {
     pub(in crate::app) page_bounds: RefCell<Option<gpui::Bounds<Pixels>>>,
     pub(in crate::app) visible_page_bounds: RefCell<Option<gpui::Bounds<Pixels>>>,
     pub(in crate::app) bar_bounds: RefCell<Option<gpui::Bounds<Pixels>>>,
+    /// 模式提示条压在页面上，页面捕获层要放行落在它身上的点击。
+    pub(in crate::app) mode_chip_bounds: RefCell<Option<gpui::Bounds<Pixels>>>,
     pub(in crate::app) ink: Option<InkDraft>,
     pub(in crate::app) highlight: Option<HighlightDraft>,
+    /// 高亮是一次性工具；保存完成时用它决定状态栏是否提醒“工具已退出”。
+    pub(in crate::app) one_shot_notice: bool,
     queued: VecDeque<QueuedAnnotation>,
     active_write: Option<u64>,
     serial: u64,
@@ -83,8 +87,10 @@ impl Default for State {
             page_bounds: RefCell::new(None),
             visible_page_bounds: RefCell::new(None),
             bar_bounds: RefCell::new(None),
+            mode_chip_bounds: RefCell::new(None),
             ink: None,
             highlight: None,
+            one_shot_notice: false,
             queued: VecDeque::new(),
             active_write: None,
             serial: 0,
@@ -310,6 +316,35 @@ impl HeronApp {
             return;
         }
         self.open_sticky_at(position, window, cx);
+    }
+
+    pub(in crate::app) fn clear_annotate_tool(&mut self, cx: &mut Context<Self>) {
+        if self.pdf_annotations.tool.is_none()
+            && self.pdf_annotations.ink.is_none()
+            && self.pdf_annotations.highlight.is_none()
+        {
+            return;
+        }
+        self.pdf_annotations.tool = None;
+        self.pdf_annotations.ink = None;
+        self.pdf_annotations.highlight = None;
+        self.status = Status {
+            tone: Tone::Info,
+            message: "已退出标注工具".into(),
+        };
+        cx.notify();
+    }
+
+    /// 页面捕获层先于元素命中运行；浮条和模式提示是页面上的界面，不能当成画布。
+    pub(in crate::app) fn annotation_press_blocked(&self, position: Point<Pixels>) -> bool {
+        let bar = self.pdf_annotations.bar_bounds.borrow();
+        let chip = self.pdf_annotations.mode_chip_bounds.borrow();
+        self.editing_paper_note()
+            || self.sticky_hit_needed()
+            || self.sidebar_context_menu_open()
+            || bar.as_ref().is_some_and(|rect| rect.contains(&position))
+            || (self.pdf_annotations.tool.is_some()
+                && chip.as_ref().is_some_and(|rect| rect.contains(&position)))
     }
 
     pub(in crate::app) fn arm_annotate_sticky(
@@ -671,13 +706,21 @@ impl HeronApp {
         match outcome {
             Ok(_) => {
                 if self.pdf_annotations.queued.is_empty() {
+                    let one_shot = std::mem::take(&mut self.pdf_annotations.one_shot_notice);
                     self.status = Status {
                         tone: Tone::Success,
-                        message: "PDF 标注已保存 · Ctrl+Z 可撤销".into(),
+                        message: if one_shot {
+                            "已划高亮并保存 · 需要继续划重点时再点「高亮」".into()
+                        } else {
+                            "PDF 标注已保存 · Ctrl+Z 可撤销".into()
+                        },
                     };
                 }
             }
-            Err(error) => self.annotation_error(error.to_string(), cx),
+            Err(error) => {
+                self.pdf_annotations.one_shot_notice = false;
+                self.annotation_error(error.to_string(), cx);
+            }
         }
         self.pump_annotation_queue(window, cx);
         cx.notify();

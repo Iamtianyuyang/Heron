@@ -103,6 +103,8 @@ impl HeronApp {
         let factor = self.pdf_zoom.factor();
         let scroll = self.paired_pdf_scroll().unwrap_or(&pdf.scroll);
         let loading = pdf.error.is_none() && !pdf.pages.contains_key(&pdf.current_page);
+        let chip_shown = self.pdf_annotations.tool.is_some();
+        let entity = cx.entity();
         div()
             .relative()
             .flex_1()
@@ -167,5 +169,17 @@ impl HeronApp {
                     })
                     .on_scroll(cx.listener(Self::on_pdf_scroll)),
             )
+            // 标注模式提示挂在视口上而不是页面里：页面自己接管了鼠标事件，
+            // 放在页面里的按钮点不到；视口最上层既能看见也能点。
+            .when(chip_shown, |viewport| {
+                viewport.child(self.annotate_mode_chip(cx))
+            })
+            .on_children_prepainted(move |children, _, cx| {
+                *entity
+                    .read(cx)
+                    .pdf_annotations
+                    .mode_chip_bounds
+                    .borrow_mut() = chip_shown.then(|| children.last().copied()).flatten();
+            })
     }
 }

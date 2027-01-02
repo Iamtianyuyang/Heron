@@ -194,7 +194,7 @@ impl HeronApp {
                         div()
                             .text_size(px(tokens::CAPTION))
                             .text_color(rgb(FAINT))
-                            .child("Enter 保存 · Esc 取消"),
+                            .child("Ctrl+S 保存 · Esc 取消"),
                     ),
             )
             .child(label_box)

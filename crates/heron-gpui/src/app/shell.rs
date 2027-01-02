@@ -697,7 +697,7 @@ impl HeronApp {
                                 session.state().registry_revision
                             );
                             let counts = format!(
-                                "{} 个区域 · {} 处关联",
+                                "项目 {} 个原文块 · {} 处关联",
                                 file.regions.len(),
                                 file.links.len()
                             );
@@ -715,7 +715,7 @@ impl HeronApp {
                                         div()
                                             .debug_selector(|| "status-regions".into())
                                             .text_color(rgb(tokens::MUTED))
-                                            .child(format!("{} 个区域", file.regions.len())),
+                                            .child(format!("项目 {} 个原文块", file.regions.len())),
                                     )
                                     .child(
                                         div()

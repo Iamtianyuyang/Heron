@@ -35,15 +35,21 @@ impl HeronApp {
         let (label, selector) = if request.is_some() {
             ("重新渲染", "pdf-page-retry")
         } else {
-            ("重新打开 PDF", "pdf-open-retry")
+            ("重新读取", "pdf-open-retry")
         };
-        let retry = if let Some(reason) = self.paper_action_guard(cx) {
+        let guard = self.paper_action_guard(cx);
+        let retry = if let Some(reason) = guard {
             div()
+                .flex()
+                .items_center()
+                .gap(px(2. * GRID))
                 .min_w(px(0.))
                 .max_w(relative(1.))
-                .truncate()
                 .text_color(rgb(tokens::MUTED))
-                .child(reason)
+                .child(div().min_w(px(0.)).truncate().child(reason))
+                .when(request.is_none(), |row| {
+                    row.child(pdf_open_project_button(cx))
+                })
                 .into_any_element()
         } else {
             let button = div()
@@ -76,6 +82,20 @@ impl HeronApp {
                 }),
             )
             .into_any_element()
+        };
+        let actions = if request.is_none() {
+            div()
+                .flex()
+                .flex_wrap()
+                .justify_center()
+                .gap(px(2. * GRID))
+                .child(retry)
+                .when(guard.is_none(), |row| {
+                    row.child(pdf_open_project_button(cx))
+                })
+                .into_any_element()
+        } else {
+            retry
         };
         div()
             .id(("pdf-failure", generation as usize))
@@ -136,7 +156,39 @@ impl HeronApp {
                         cx.new(|_| sidebar::NavigationTip(detail.clone())).into()
                     }),
             )
-            .child(retry)
+            .child(actions)
             .into_any_element()
     }
+}
+
+fn pdf_open_project_button(cx: &mut Context<HeronApp>) -> AnyElement {
+    let button = div()
+        .id("pdf-open-project")
+        .debug_selector(|| "pdf-open-project".into())
+        .role(gpui::Role::Button)
+        .aria_label("打开项目…")
+        .flex_none()
+        .h(px(7. * GRID))
+        .px(px(3. * GRID))
+        .rounded(px(GRID))
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .text_color(rgb(tokens::MUTED))
+        .border_1()
+        .border_color(rgba(tokens::BORDER_RGBA))
+        .hover(|style| style.bg(rgba(tokens::HOVER_RGBA)))
+        .active(|style| style.bg(rgb(tokens::NAV_SELECTED)))
+        .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+            window.prevent_default()
+        })
+        .child("打开项目…");
+    crate::app::design::controls::press_button(
+        button,
+        cx.listener(|app, _: &gpui::ClickEvent, _, cx| {
+            app.open_project_action(cx);
+        }),
+    )
+    .into_any_element()
 }

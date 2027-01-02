@@ -250,7 +250,7 @@ impl HeronApp {
             if details.region.is_some() {
                 body = body.children(controls.note(details, cx));
             } else if details.count == 0 {
-                body = body.child(caption("拖动代码块圆点连接原文块"));
+                body = body.child(self.association_steps());
             }
         } else if !loading && failure.is_none() {
             let selected = self.selected_code_id().is_some()
@@ -264,7 +264,7 @@ impl HeronApp {
             } else {
                 section()
                     .child(label("未选择内容"))
-                    .child(caption("在原文或代码中选择一个框或连线"))
+                    .child(self.association_steps())
             });
         }
         let identity = controls
@@ -305,5 +305,71 @@ impl HeronApp {
             })
             .children(controls.list(cx))
             .into_any_element()
+    }
+
+    /// 常驻的五步关联清单：只显示进度，不随选区切换而消失。
+    fn association_steps(&self) -> gpui::Div {
+        let frames = self.page_frames().next().is_some();
+        let code_block = self.reading_pair.as_ref().is_some_and(|pair| {
+            self.session.as_ref().is_some_and(|session| {
+                session
+                    .registry()
+                    .file
+                    .code_blocks
+                    .iter()
+                    .any(|block| block.code.path == pair.path)
+            })
+        });
+        let code_selected = self.selected_code_id().is_some();
+        let linked = self.page_links().next().is_some();
+        let steps = [
+            (frames, "1", "框选论文原文"),
+            (frames, "2", "点「保留为块」"),
+            (code_selected || code_block, "3", "选中源码"),
+            (code_block, "4", "点「建代码块」"),
+            (linked, "5", "拖动圆点完成关联"),
+        ];
+        div()
+            .debug_selector(|| "pair-steps".into())
+            .flex_none()
+            .w_full()
+            .flex()
+            .flex_col()
+            .gap(px(GRID))
+            .child(caption("关联论文原文与代码"))
+            .children(steps.into_iter().map(|(done, number, text)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(2. * GRID))
+                    .child(
+                        div()
+                            .flex_none()
+                            .size(px(18.))
+                            .rounded(px(9.))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .bg(rgb(if done {
+                                tokens::ACCENT_SOFT
+                            } else {
+                                tokens::BG
+                            }))
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(if done { tokens::OK } else { tokens::MUTED }))
+                            .child(if done {
+                                "✓".to_string()
+                            } else {
+                                number.to_string()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(if done { tokens::MUTED } else { tokens::TEXT }))
+                            .child(text),
+                    )
+                    .into_any_element()
+            }))
     }
 }

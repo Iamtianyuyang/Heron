@@ -1,6 +1,65 @@
 use super::*;
 
 #[gpui::test]
+fn empty_writing_page_focuses_title_and_does_not_create_on_spaces(cx: &mut TestAppContext) {
+    let fixture = setup_project();
+    fs::remove_file(fixture.project.join("theory/ddpm.md")).unwrap();
+    let (app, cx) = open_project_window(cx, &fixture);
+    enter_writing_view(cx, &app);
+    app.read_with(&*cx, |app, _| {
+        assert!(app.writing_ui.document.is_none());
+        assert_eq!(
+            app.writing_ui.active_field,
+            Some(writing::WritingField::NewTitle)
+        );
+        assert!(!app.writing_ui.creating);
+        assert!(app.writing_ui.new_title_error.is_none());
+    });
+    assert!(cx.debug_bounds("writing-empty").is_some());
+
+    // 空白画布本身可以点：点到画布任意位置都应该把焦点放回标题输入。
+    app.update_in(cx, |app, window, cx| {
+        app.writing_ui.clear_input_focus();
+        window.focus(&app.root_focus, cx);
+    });
+    let bounds = cx.debug_bounds("writing-empty").unwrap();
+    cx.simulate_click(
+        bounds.origin + gpui::point(px(40.), px(40.)),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    app.read_with(&*cx, |app, _| {
+        assert_eq!(
+            app.writing_ui.active_field,
+            Some(writing::WritingField::NewTitle)
+        );
+    });
+
+    cx.simulate_input(" 研究笔记 ");
+    app.read_with(&*cx, |app, _| {
+        assert_eq!(app.writing_ui.new_title, " 研究笔记 ");
+        assert!(app.writing_ui.document.is_none());
+        assert!(!app.writing_ui.creating);
+        assert!(app.writing_ui.new_title_error.is_none());
+    });
+    assert!(!fixture.project.join("theory/研究笔记.md").exists());
+
+    cx.simulate_keystrokes("enter");
+    pump_writing_until(cx, &app, |app| {
+        !app.writing_ui.creating && app.writing_ui.document.is_some()
+    });
+    app.read_with(&*cx, |app, _| {
+        assert_eq!(
+            app.writing_ui.document.as_ref().unwrap().path,
+            "theory/研究笔记.md"
+        );
+        assert_eq!(app.writing_ui.new_title, "");
+        assert_eq!(app.editor.as_ref().unwrap().text(), "");
+    });
+    close_project_session(cx, &app);
+}
+
+#[gpui::test]
 fn writing_preview_strips_top_level_markers_only(cx: &mut TestAppContext) {
     let fixture = setup_project();
     let refs_hash = "0123456789abcdef".repeat(4);

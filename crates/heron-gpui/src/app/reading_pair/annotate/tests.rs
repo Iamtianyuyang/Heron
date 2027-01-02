@@ -6,6 +6,51 @@ use gpui::{Modifiers, TestAppContext, VisualTestContext};
 use heron_app::AnnotationRect;
 use heron_pdf::NormalizedRect;
 
+#[gpui::test]
+fn annotate_mode_chip_is_visible_and_exits_inside_the_pdf_viewport(cx: &mut TestAppContext) {
+    let fixture = setup_pdf_project(false);
+    let (app, view) = open_pure_pdf(cx, &fixture);
+    click(view, "pdf-annot-highlight");
+    view.run_until_parked();
+    let page = view.debug_bounds("pdf-scroll").expect("viewport laid out");
+    let chip = view
+        .debug_bounds("pdf-annot-mode-chip")
+        .expect("active tool shows a mode chip");
+    let exit = view
+        .debug_bounds("pdf-annot-mode-exit")
+        .expect("mode chip offers an exit");
+    // 整条提示要真的能看到，而不是只剩被页边卡片盖住的那一截。
+    assert!(chip.size.width >= px(120.), "chip collapsed: {chip:?}");
+    assert!(chip.size.height >= px(20.), "chip collapsed: {chip:?}");
+    assert!(chip.left() >= page.left() && chip.top() >= page.top());
+    assert!(chip.right() <= page.right() && chip.bottom() <= page.bottom());
+    assert!(exit.left() >= chip.left() && exit.right() <= chip.right());
+    assert!(exit.top() >= chip.top() && exit.bottom() <= chip.bottom());
+    // 页面捕获层先拿到鼠标按下；它必须避让提示条，否则“退出”永远收不到点击。
+    let label = chip.origin + point(px(24.), chip.size.height / 2.);
+    app.read_with(&*view, |app, _| {
+        assert!(app.annotation_press_blocked(label));
+        assert!(
+            !app.annotation_press_blocked(point(chip.right() + px(80.), chip.bottom() + px(80.)))
+        );
+    });
+    view.simulate_click(label, Modifiers::none());
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert!(
+            app.pdf_annotations.highlight.is_none(),
+            "clicking the mode chip must not start a highlight"
+        );
+        assert_eq!(app.pdf_annotation_tool(), Some(AnnotateTool::Highlight));
+    });
+    click(view, "pdf-annot-mode-exit");
+    app.read_with(&*view, |app, _| {
+        assert_eq!(app.pdf_annotation_tool(), None);
+        assert!(app.status.message.contains("已退出标注工具"));
+    });
+    assert!(view.debug_bounds("pdf-annot-mode-chip").is_none());
+}
+
 #[test]
 fn normalized_rects_and_points_survive_zoom_without_drift() {
     let rect = AnnotationRect::from_normalized(0.2, 0.3, 0.4, 0.05).unwrap();
@@ -187,9 +232,10 @@ fn highlight_tool_drags_directly_and_right_menu_recolors_and_deletes(cx: &mut Te
         ));
         assert!(!app.paper_box_active());
         assert!(app.current_pdf_text_selection().is_none());
+        // 高亮是一次性工具：提交后自动退出，不再粘住下一次文字拖选。
+        assert_eq!(app.pdf_annotation_tool(), None);
+        assert!(app.status.message.contains("已划高亮"));
     });
-    click(view, "pdf-annot-highlight");
-    app.read_with(&*view, |app, _| assert_eq!(app.pdf_annotation_tool(), None));
 
     let target = app.read_with(&*view, |app, _| {
         let page = app.pdf_annotations.page_bounds.borrow().unwrap();

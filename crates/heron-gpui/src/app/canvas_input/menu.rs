@@ -170,6 +170,7 @@ impl HeronApp {
             text: original.clone(),
             original: original.clone(),
             error,
+            confirm_cancel: false,
         });
         self.canvas.note_cursor = original.len();
         self.canvas.note_anchor = None;

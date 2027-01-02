@@ -143,6 +143,8 @@ pub(in crate::app) struct CanvasNoteEdit {
     pub text: String,
     pub original: String,
     pub error: Option<String>,
+    /// 非空便签按 Esc 时先确认一次，避免一次按键直接丢掉刚写的内容。
+    pub confirm_cancel: bool,
 }
 
 impl CanvasNoteEdit {

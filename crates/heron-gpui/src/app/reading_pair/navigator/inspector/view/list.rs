@@ -60,7 +60,7 @@ impl Controls<'_> {
             .bg(rgb(tokens::BG))
             .px(px(tokens::PAGE_PAD))
             .h(px(9. * GRID))
-            .child(label("当前文件的关联").flex_1())
+            .child(label("当前论文 ↔ 当前源码").flex_1())
             .child(caption(count.to_string()))
             .child(
                 keyboard(button(

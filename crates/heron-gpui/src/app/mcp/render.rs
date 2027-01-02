@@ -85,36 +85,92 @@ impl HeronApp {
         mcp_section("mcp-pairing")
             .child(ask::section_title("会话配对"))
             .child(ask::caption(
-                "将指令发给 AI，粘贴完整 JSON 回复。两分钟内有效。",
+                "按顺序完成三步。配对信息两分钟内有效，过期后让 AI 重新生成即可。",
             ))
-            .child(self.render_mcp_input(McpField::Receipt, "mcp-receipt-input".into(), cx))
             .child(
                 div()
                     .flex()
                     .flex_row()
-                    .items_center()
-                    .flex_wrap()
+                    .items_start()
                     .gap_2()
-                    .child(action_button(
-                        if self.mcp_ui.busy {
-                            "正在核对…"
-                        } else {
-                            "核对身份"
-                        },
-                        "mcp-identify",
-                        ButtonKind::Primary,
-                        can_identify,
-                        |this, cx| this.mcp_identify(cx),
-                        cx,
-                    ))
-                    .child(action_button(
-                        "复制配对指令",
-                        "mcp-copy-pair",
-                        ButtonKind::Secondary,
-                        !self.mcp_ui.busy && self.mcp_connection_allowed(),
-                        Self::copy_mcp_pairing,
-                        cx,
-                    )),
+                    .child(pairing_step_badge("1"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(ask::section_title("让外部 AI 生成配对信息"))
+                            .child(ask::caption(
+                                "在外部 AI 的 Heron MCP 会话里调用 heron_pair_desktop，等它返回一段 JSON。",
+                            ))
+                            .child(action_button(
+                                "复制配对指令",
+                                "mcp-copy-pair",
+                                ButtonKind::Primary,
+                                !self.mcp_ui.busy && self.mcp_connection_allowed(),
+                                Self::copy_mcp_pairing,
+                                cx,
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap_2()
+                    .child(pairing_step_badge("2"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(ask::section_title("粘贴完整 JSON"))
+                            .child(ask::caption(
+                                "粘贴 AI 返回的原始 JSON。不要只复制其中一段，也不要改动字段。",
+                            ))
+                            .child(self.render_mcp_input(
+                                McpField::Receipt,
+                                "mcp-receipt-input".into(),
+                                cx,
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_start()
+                    .gap_2()
+                    .child(pairing_step_badge("3"))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(ask::section_title("在 Heron 核对身份"))
+                            .child(ask::caption(
+                                "核对后会显示项目和完整指纹；与客户端比对一致后再连接。",
+                            ))
+                            .child(action_button(
+                                if self.mcp_ui.busy {
+                                    "正在核对…"
+                                } else {
+                                    "核对身份"
+                                },
+                                "mcp-identify",
+                                ButtonKind::Primary,
+                                can_identify,
+                                |this, cx| this.mcp_identify(cx),
+                                cx,
+                            )),
+                    ),
             )
             .into_any_element()
     }
@@ -124,6 +180,11 @@ impl HeronApp {
             return div().into_any_element();
         };
         let can_connect = !self.mcp_ui.busy && self.mcp_connection_allowed();
+        let expired = peer.offer_expires > 0 && peer.offer_expires <= now_ms();
+        let project = peer.project.clone();
+        let fingerprint = peer.fingerprint.clone();
+        let project_for_copy = project.clone();
+        let fingerprint_for_copy = fingerprint.clone();
         let mut card = mcp_section("mcp-checked")
             .child(
                 div()
@@ -131,35 +192,84 @@ impl HeronApp {
                     .text_size(px(tokens::BODY))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(rgb(tokens::TEXT))
-                    .child("请与客户端核对项目和完整指纹"),
+                    .child("已核对 · 与客户端比对身份"),
             )
             .child(
                 div()
-                    .debug_selector(|| "mcp-checked-fingerprint".to_string())
+                    .debug_selector(|| "mcp-safety-code".to_string())
                     .w_full()
-                    .p_2()
-                    .rounded(px(tokens::CONTROL_RADIUS))
-                    .bg(rgb(tokens::SIDEBAR))
-                    .font_family(code_font())
-                    .text_size(px(tokens::CODE))
-                    .line_height(px(tokens::CODE_LINE))
-                    .text_color(rgb(tokens::TEXT))
-                    .whitespace_normal()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
                     .child(
                         div()
-                            .min_w(px(0.))
-                            .truncate()
-                            .child(format!("项目 {}", peer.project)),
+                            .flex_none()
+                            .px_2()
+                            .py_1()
+                            .rounded(px(tokens::CONTROL_RADIUS))
+                            .bg(rgb(tokens::ACCENT_SOFT))
+                            .font_family(code_font())
+                            .text_size(px(tokens::TITLE))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(tokens::ACCENT))
+                            .child(pairing_safety_code(&peer.fingerprint)),
                     )
-                    .flex()
-                    .flex_col()
-                    .children(
-                        peer.fingerprint
-                            .chars()
-                            .collect::<Vec<_>>()
-                            .chunks(24)
-                            .map(|chunk| div().child(chunk.iter().collect::<String>())),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .whitespace_normal()
+                            .text_size(px(tokens::CAPTION))
+                            .text_color(rgb(tokens::MUTED))
+                            .child("先比对这个短码；它来自签名指纹，两端一致才继续。"),
                     ),
+            )
+            .child(identity_block(
+                "项目指纹",
+                "复制项目标识",
+                "mcp-copy-project",
+                &project,
+                move |app, cx| {
+                    app.mcp_copy_text(
+                        project_for_copy.clone(),
+                        "已复制项目指纹，请与客户端比对。",
+                        cx,
+                    )
+                },
+                cx,
+            ))
+            .child(identity_block(
+                "签名指纹（SHA-256）",
+                "复制完整指纹",
+                "mcp-copy-fingerprint",
+                &fingerprint,
+                move |app, cx| {
+                    app.mcp_copy_text(fingerprint_for_copy.clone(), "已复制完整签名指纹。", cx)
+                },
+                cx,
+            ))
+            .child(
+                div()
+                    .debug_selector(|| "mcp-offer-ttl".to_string())
+                    .text_size(px(tokens::CAPTION))
+                    .text_color(rgb(if expired {
+                        tokens::DANGER
+                    } else {
+                        tokens::MUTED
+                    }))
+                    .whitespace_normal()
+                    .child(if peer.offer_expires == 0 {
+                        "配对信息有效期未知，请在两分钟内完成连接。".to_string()
+                    } else if expired {
+                        "配对信息已过期。请让外部 AI 重新运行 heron_pair_desktop，再粘贴新的 JSON。"
+                            .to_string()
+                    } else {
+                        format!(
+                            "配对信息{}，过期后需要重新生成。",
+                            format_remaining(peer.offer_expires)
+                        )
+                    }),
             )
             .child(
                 div()
@@ -221,8 +331,11 @@ impl HeronApp {
         let Some(peer) = &self.mcp_ui.connected else {
             return div().into_any_element();
         };
+        let confirming = self.mcp_ui.confirm_disconnect;
+        // 两个确认按钮不能挤在身份行里：窄面板下“保留连接”会被裁掉，
+        // 用户就只剩一个危险的“确认断开”可点。确认态单独占一行并允许换行。
         let mut children: Vec<AnyElement> = Vec::new();
-        let peer_header = mcp_section("mcp-connected-peer")
+        let mut peer_header = mcp_section("mcp-connected-peer")
             .border_t_0()
             .py(px(4.))
             .child(
@@ -241,19 +354,49 @@ impl HeronApp {
                     )
                     .child(
                         div()
+                            .flex_none()
                             .text_color(rgb(tokens::MUTED))
                             .text_size(px(tokens::CAPTION))
                             .child(format!("MCP · {}", compact_identifier(&peer.fingerprint))),
                     )
+                    .when(!confirming, |row| {
+                        row.child(action_button(
+                            "断开…",
+                            "mcp-disconnect",
+                            ButtonKind::Secondary,
+                            !self.mcp_ui.busy,
+                            Self::mcp_request_disconnect,
+                            cx,
+                        ))
+                    }),
+            );
+        if confirming {
+            peer_header = peer_header.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap_2()
                     .child(action_button(
-                        "断开",
+                        "确认断开",
                         "mcp-disconnect",
-                        ButtonKind::Secondary,
+                        ButtonKind::Danger,
                         !self.mcp_ui.busy,
                         Self::mcp_disconnect,
                         cx,
+                    ))
+                    .child(action_button(
+                        "保留连接",
+                        "mcp-disconnect-cancel",
+                        ButtonKind::Secondary,
+                        !self.mcp_ui.busy,
+                        Self::mcp_cancel_disconnect,
+                        cx,
                     )),
             );
+        }
         children.push(peer_header.into_any_element());
         if let Some(request) = self
             .mcp_ui
@@ -385,4 +528,95 @@ impl HeronApp {
             .children(children)
             .into_any_element()
     }
+}
+
+fn pairing_step_badge(number: &'static str) -> gpui::Div {
+    div()
+        .flex_none()
+        .size(px(22.))
+        .rounded(px(11.))
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgb(tokens::ACCENT_SOFT))
+        .font_family(code_font())
+        .text_size(px(tokens::CAPTION))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(rgb(tokens::ACCENT))
+        .child(number)
+}
+
+/// 从签名指纹前 8 位生成易读短码，供两端快速比对。
+fn pairing_safety_code(fingerprint: &str) -> String {
+    let hex: String = fingerprint
+        .chars()
+        .filter(|character| character.is_ascii_hexdigit())
+        .take(8)
+        .collect::<String>()
+        .to_ascii_uppercase();
+    if hex.len() == 8 {
+        format!("{}-{}", &hex[..4], &hex[4..])
+    } else {
+        fingerprint.chars().take(9).collect()
+    }
+}
+
+fn identity_block(
+    label: &'static str,
+    copy_label: &'static str,
+    copy_selector: &'static str,
+    value: &str,
+    copy: impl Fn(&mut HeronApp, &mut Context<HeronApp>) + 'static,
+    cx: &mut Context<HeronApp>,
+) -> AnyElement {
+    let chunks = value
+        .chars()
+        .collect::<Vec<_>>()
+        .chunks(16)
+        .map(|chunk| div().child(chunk.iter().collect::<String>()))
+        .collect::<Vec<_>>();
+    div()
+        .debug_selector(move || format!("{copy_selector}-block"))
+        .w_full()
+        .flex()
+        .flex_col()
+        .gap_1()
+        .child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_size(px(tokens::CAPTION))
+                        .text_color(rgb(tokens::MUTED))
+                        .child(label),
+                )
+                .child(action_button(
+                    copy_label,
+                    copy_selector,
+                    ButtonKind::Secondary,
+                    true,
+                    copy,
+                    cx,
+                )),
+        )
+        .child(
+            div()
+                .w_full()
+                .p_2()
+                .rounded(px(tokens::CONTROL_RADIUS))
+                .bg(rgb(tokens::SIDEBAR))
+                .font_family(code_font())
+                .text_size(px(tokens::CODE))
+                .line_height(px(tokens::CODE_LINE))
+                .text_color(rgb(tokens::TEXT))
+                .whitespace_normal()
+                .flex()
+                .flex_col()
+                .children(chunks),
+        )
+        .into_any_element()
 }

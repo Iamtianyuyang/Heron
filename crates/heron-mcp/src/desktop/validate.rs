@@ -7,7 +7,7 @@ pub(super) fn validate_offer_body(
     receipt: &DesktopReceipt,
     address: &str,
     now: u64,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     let Some(encoded) = body.strip_prefix('.') else {
         return Err("MCP pairing offer is missing".into());
     };
@@ -43,11 +43,14 @@ pub(super) fn validate_offer_body(
             .and_then(Value::as_str)
             != Some("heron-offer-v1")
         || issued > now
-        || now - issued > OFFER_AGE_MS
     {
         return Err(STALE_CHANNEL.into());
     }
-    Ok(())
+    if now - issued > OFFER_AGE_MS {
+        return Err("MCP pairing offer has expired".into());
+    }
+    let expires = issued.saturating_add(OFFER_AGE_MS);
+    Ok(expires)
 }
 
 pub(super) fn validate_snapshot(value: &Value, last_sequence: u64, now: u64) -> Result<(), String> {

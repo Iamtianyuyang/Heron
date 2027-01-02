@@ -135,7 +135,7 @@ fn opacity_orders_hover_selected_related_faint_sparse_and_hidden() {
             FAINT_OPACITY,
             SPARSE_OPACITY,
         ),
-        (0.90, 0.76, 0.42, 0.16, 0.55)
+        (0.90, 0.76, 0.55, 0.16, 0.72)
     );
     assert_eq!(wire_opacity(Full, true, false, false), SELECTED_OPACITY);
     assert_eq!(wire_opacity(Faint, true, false, false), SELECTED_OPACITY);

@@ -64,14 +64,43 @@ impl HeronApp {
                 match result {
                     Ok(pairing) => {
                         let peer = pairing.peer();
+                        let offer_expires = pairing.offer_expires();
                         app.mcp_ui.checked = Some(McpPeerView {
                             fingerprint: peer.fingerprint.clone(),
                             project: peer.project.clone(),
                             session: peer.session.clone(),
                             persistent: peer.persistent,
                             label: String::new(),
+                            offer_expires,
                         });
                         app.mcp_ui.checked_receipt = receipt.clone();
+                        // 卡片上的“剩余时间”需要自己走：没有别的状态变化时，
+                        // 不刷新就会一直停在核对那一刻的秒数。
+                        if offer_expires > now_ms() {
+                            let generation = app.mcp_generation;
+                            let operation = app.mcp_ui.operation;
+                            cx.spawn(async move |this, cx| loop {
+                                cx.background_executor().timer(Duration::from_secs(1)).await;
+                                let keep_going = this
+                                    .update(cx, |app, cx| {
+                                        if app.mcp_generation != generation
+                                            || app.mcp_ui.operation != operation
+                                        {
+                                            return false;
+                                        }
+                                        let Some(peer) = app.mcp_ui.checked.as_ref() else {
+                                            return false;
+                                        };
+                                        cx.notify();
+                                        peer.offer_expires > now_ms()
+                                    })
+                                    .unwrap_or(false);
+                                if !keep_going {
+                                    break;
+                                }
+                            })
+                            .detach();
+                        }
                     }
                     Err(error) => {
                         app.mcp_ui.error = Some(mcp_error_message(&error));
@@ -175,6 +204,7 @@ impl HeronApp {
         if self.mcp_ui.busy {
             return;
         }
+        self.mcp_ui.confirm_disconnect = false;
         if self.mcp_ui.worker.is_none() {
             self.mcp_clear_connection();
             self.mcp_ui.status = Some("已断开资料连接。".to_string());
@@ -185,6 +215,23 @@ impl HeronApp {
         self.mcp_ui.error = None;
         self.mcp_ui.status = Some("正在断开资料连接…".to_string());
         self.mcp_send_command(McpCommand::Disconnect, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn mcp_request_disconnect(&mut self, cx: &mut Context<Self>) {
+        if self.mcp_ui.busy {
+            return;
+        }
+        self.mcp_ui.confirm_disconnect = true;
+        self.mcp_ui.status = Some(
+            "断开后外部 AI 会失去本项目的只读访问；需要重新配对才能继续。确认断开？".to_string(),
+        );
+        cx.notify();
+    }
+
+    pub(crate) fn mcp_cancel_disconnect(&mut self, cx: &mut Context<Self>) {
+        self.mcp_ui.confirm_disconnect = false;
+        self.mcp_ui.status = Some("已保留当前连接。".to_string());
         cx.notify();
     }
 

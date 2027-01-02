@@ -262,27 +262,116 @@ impl HeronApp {
             create_button.into_any_element()
         };
 
-        let new_area = div()
-            .flex_none()
-            .w_full()
-            .px(px(tokens::SECTION_GAP))
-            .pb(px(tokens::PAGE_PAD))
-            .flex()
-            .flex_col()
-            .gap(px(2. * tokens::GRID))
-            .border_b_1()
-            .border_color(rgba(tokens::BORDER_RGBA))
-            .child(self.render_writing_input(WritingField::NewTitle, "writing-new-title", cx))
-            .child(create_cell)
-            .children(ui.new_title_error.as_ref().map(|error| {
+        // 有草稿在编辑时，新建入口留在左栏；空白写作页把同一个入口放进
+        // 主画布，避免用户对着没有输入框的大面积空白打字。
+        let new_title_input =
+            self.render_writing_input(WritingField::NewTitle, "writing-new-title", cx);
+        let new_title_error = ui.new_title_error.as_ref().map(|error| {
+            div()
+                .debug_selector(|| "writing-new-error".to_string())
+                .w_full()
+                .whitespace_normal()
+                .text_size(px(tokens::CAPTION))
+                .text_color(rgb(tokens::DANGER))
+                .child(error.clone())
+        });
+        let mut rail_new_area: Option<AnyElement> = None;
+        let mut start_panel: Option<AnyElement> = None;
+        if has_document {
+            rail_new_area = Some(
                 div()
-                    .debug_selector(|| "writing-new-error".to_string())
+                    .flex_none()
                     .w_full()
-                    .whitespace_normal()
-                    .text_size(px(tokens::CAPTION))
-                    .text_color(rgb(tokens::DANGER))
-                    .child(error.clone())
-            }));
+                    .px(px(tokens::SECTION_GAP))
+                    .pb(px(tokens::PAGE_PAD))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2. * tokens::GRID))
+                    .border_b_1()
+                    .border_color(rgba(tokens::BORDER_RGBA))
+                    .child(new_title_input)
+                    .child(create_cell)
+                    .children(new_title_error)
+                    .into_any_element(),
+            );
+        } else {
+            start_panel = Some(
+                div()
+                    .id("writing-start")
+                    .debug_selector(|| "writing-empty".to_string())
+                    .flex_1()
+                    .min_w(px(0.))
+                    .min_h(px(0.))
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .p(px(tokens::PAGE_PAD))
+                    .bg(rgb(tokens::PANEL))
+                    .on_click(
+                        cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
+                            this.focus_writing_field(WritingField::NewTitle, window, cx);
+                        }),
+                    )
+                    .child(
+                        div()
+                            .flex_none()
+                            .w_full()
+                            .min_w(px(0.))
+                            .max_w(px(440.))
+                            .flex()
+                            .flex_col()
+                            .gap(px(2. * tokens::GRID))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(3. * tokens::GRID))
+                                    .child(div().flex_none().child(
+                                        super::super::design::icons::Icon::Write
+                                            .draw(20., tokens::MUTED),
+                                    ))
+                                    .child(
+                                        div()
+                                            .min_w(px(0.))
+                                            .text_size(px(tokens::TITLE))
+                                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                                            .text_color(rgb(tokens::TEXT))
+                                            .child(if draft_count == 0 {
+                                                "开始一篇草稿"
+                                            } else {
+                                                "新建一篇草稿"
+                                            }),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .debug_selector(|| {
+                                        if draft_count == 0 {
+                                            "writing-drafts-empty".to_string()
+                                        } else {
+                                            "writing-drafts-present".to_string()
+                                        }
+                                    })
+                                    .text_size(px(tokens::BODY))
+                                    .text_color(rgb(tokens::MUTED))
+                                    .line_height(px(22.))
+                                    .whitespace_normal()
+                                    .child(if draft_count == 0 {
+                                        "在下面输入标题后按 Enter；草稿会作为 Markdown 保存到 theory 目录。"
+                                    } else {
+                                        "在下面输入标题后按 Enter 新建；也可以从左侧选择已有草稿继续编辑。"
+                                    }),
+                            )
+                            .child(new_title_input)
+                            .child(create_cell)
+                            .children(new_title_error),
+                    )
+                    .into_any_element(),
+            );
+        }
 
         let drafts_list = div()
             .id("writing-drafts-list-scroll")
@@ -332,7 +421,7 @@ impl HeronApp {
         let draft_pane = rail()
             .debug_selector(|| "writing-drafts-pane".to_string())
             .child(list_header)
-            .child(new_area)
+            .children(rail_new_area)
             .child(drafts_list);
 
         let mut banners: Vec<AnyElement> = Vec::new();
@@ -398,7 +487,9 @@ impl HeronApp {
         }
 
         let document_panel: AnyElement =
-            if ui.document.is_some() {
+            if let Some(start_panel) = start_panel {
+                start_panel
+            } else {
                 let content: AnyElement = if ui.preview_open {
                     self.render_writing_preview()
                 } else if self.editing && self.editor.is_some() {
@@ -495,27 +586,6 @@ impl HeronApp {
                     );
                 }
                 panel.child(content).child(strip).into_any_element()
-            } else {
-                start_view(
-                    "writing-empty",
-                    div()
-                        .when(
-                            ui.drafts_loaded && ui.drafts_error.is_none() && draft_count == 0,
-                            |el| el.debug_selector(|| "writing-drafts-empty".into()),
-                        )
-                        .child(super::super::design::icons::Icon::Write.draw(20., tokens::MUTED)),
-                    if draft_count == 0 {
-                        "暂无草稿"
-                    } else {
-                        "选择一篇草稿"
-                    },
-                    if draft_count == 0 {
-                        "在左侧输入标题，新草稿将以 Markdown 保存到 theory 目录。"
-                    } else {
-                        "从左侧选择草稿，继续编辑或预览。"
-                    },
-                )
-                .into_any_element()
             };
 
         let page = Workspace::new(document_panel)

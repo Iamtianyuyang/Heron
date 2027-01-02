@@ -105,6 +105,52 @@ fn wrap_bar(width: f32, children: Vec<AnyElement>) -> AnyElement {
 }
 
 impl HeronApp {
+    /// 当前标注工具的常驻提示：工具藏在「更多」里，激活后必须在页面上看得见。
+    pub(in crate::app) fn annotate_mode_chip(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(tool) = self.pdf_annotations.tool else {
+            return div().into_any_element();
+        };
+        let (label, hint) = match tool {
+            AnnotateTool::Highlight => ("高亮模式", "在页面上拖动文字"),
+            AnnotateTool::Ink => ("涂鸦模式", "按住拖动绘制"),
+        };
+        div()
+            .id("pdf-annot-mode-chip")
+            .debug_selector(|| "pdf-annot-mode-chip".into())
+            .absolute()
+            .left(px(2. * tokens::GRID))
+            .top(px(2. * tokens::GRID))
+            .flex()
+            .items_center()
+            .gap(px(tokens::GRID))
+            .px_2()
+            .py(px(4.))
+            .rounded(px(tokens::CONTROL_RADIUS))
+            .bg(rgb(tokens::TEXT))
+            .text_size(px(tokens::CAPTION))
+            .text_color(rgb(tokens::PANEL))
+            .child(div().font_weight(gpui::FontWeight::SEMIBOLD).child(label))
+            .child(div().child("·"))
+            .child(hint)
+            .child(
+                div()
+                    .id("pdf-annot-mode-exit")
+                    .debug_selector(|| "pdf-annot-mode-exit".into())
+                    .ml(px(tokens::GRID))
+                    .px_1()
+                    .rounded(px(3.))
+                    .bg(rgb(tokens::PANEL))
+                    .text_color(rgb(tokens::TEXT))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|app, _, _, cx| {
+                        cx.stop_propagation();
+                        app.clear_annotate_tool(cx);
+                    }))
+                    .child("退出 Esc"),
+            )
+            .into_any_element()
+    }
+
     pub(in crate::app) fn pdf_annotate_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let tool = self.pdf_annotations.tool;
         let note_active = self.sticky_hit_needed();

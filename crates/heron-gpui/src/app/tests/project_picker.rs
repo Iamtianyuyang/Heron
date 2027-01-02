@@ -21,10 +21,14 @@ fn recovery_status_pdf_open_failure(cx: &mut TestAppContext) {
         app.document.as_ref().unwrap().error.is_some()
     });
     assert!(view.debug_bounds("pdf-open-retry").is_some());
+    let open_project = view
+        .debug_bounds("pdf-open-project")
+        .expect("open-project escape hatch");
     assert!(
         view.debug_bounds("pdf-error-message").unwrap().bottom()
             <= view.debug_bounds("pdf-open-retry").unwrap().top()
     );
+    assert!(view.debug_bounds("pdf-error-message").unwrap().bottom() <= open_project.top());
     let message = view.debug_bounds("status-message").expect("status message");
     let summary = view.debug_bounds("status-summary").expect("status summary");
     let regions = view.debug_bounds("status-regions").expect("status regions");
@@ -44,6 +48,14 @@ fn recovery_status_pdf_open_failure(cx: &mut TestAppContext) {
         app.status.tone = Tone::Warn;
         assert_eq!(app.status_bar_message(), Some(error.as_str()));
     });
+    click(view, "pdf-open-project");
+    assert!(view.did_prompt_for_paths());
+    view.simulate_path_prompt_response(|_| None);
+    view.run_until_parked();
+    app.read_with(&*view, |app, _| {
+        assert!(app.status.message.contains("已取消选择项目目录"));
+    });
+    assert!(view.debug_bounds("pdf-open-retry").is_some());
 }
 
 #[gpui::test]

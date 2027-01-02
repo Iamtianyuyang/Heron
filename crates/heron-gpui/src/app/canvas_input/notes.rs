@@ -58,6 +58,7 @@ impl HeronApp {
         if let Some(edit) = self.canvas.note_edit.as_mut() {
             edit.text = text;
             edit.error = error;
+            edit.confirm_cancel = false;
         }
         self.canvas.note_cursor = cursor;
         self.canvas.note_anchor = None;
@@ -251,6 +252,23 @@ impl HeronApp {
             return true;
         }
         if key == "escape" {
+            let needs_confirm = self.canvas.note_edit.as_ref().is_some_and(|edit| {
+                matches!(edit.target, CanvasNoteTarget::Sticky { .. })
+                    && edit.is_dirty()
+                    && !edit.text.trim().is_empty()
+                    && !edit.confirm_cancel
+            });
+            if needs_confirm {
+                if let Some(edit) = self.canvas.note_edit.as_mut() {
+                    edit.confirm_cancel = true;
+                }
+                self.status = Status {
+                    tone: Tone::Warn,
+                    message: "便签还没有保存。再按一次 Esc 放弃修改，或 Ctrl+S 保存。".into(),
+                };
+                cx.notify();
+                return true;
+            }
             self.cancel_canvas_note_edit(Some(window), cx);
             return true;
         }

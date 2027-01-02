@@ -13,16 +13,17 @@ pub fn inspect_pairing(project_root: &Path, input: &str) -> Result<DesktopPairin
     let address = channel_address(&receipt);
     let (folder, folder_id) = channel_folder(&root, &address)?;
     let prefix = format!("heron-mcp-v1/{address}/{}\n", receipt.peer.project);
-    let pairing = DesktopPairing {
+    let mut pairing = DesktopPairing {
         folder,
         prefix,
         address,
         receipt,
         spki,
         folder_id,
+        offer_expires: 0,
     };
     let offer = pairing.read_offer()?;
-    validate_offer_body(
+    pairing.offer_expires = validate_offer_body(
         &offer,
         &pairing.spki,
         &pairing.receipt,

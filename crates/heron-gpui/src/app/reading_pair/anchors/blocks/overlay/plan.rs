@@ -48,9 +48,9 @@ pub(in crate::app::reading_pair::anchors::blocks) fn frame_wire_color(tone: Opti
 
 pub(in crate::app::reading_pair::anchors::blocks) fn stroke_width(active: bool) -> f32 {
     if active {
-        2.
+        2.6
     } else {
-        1.5
+        2.
     }
 }
 
@@ -66,7 +66,8 @@ pub(in crate::app::reading_pair::anchors::blocks) fn wire_ink(
         return gpui::Hsla::from(rgb(color)).opacity(0.32);
     }
     let mut ink = rgb(color);
-    let lift = if active { 0.12 } else { 0.24 };
+    // 静息线也要能看清：只轻微提亮，不再退成接近纸色的浅蓝。
+    let lift = if active { 0.04 } else { 0.08 };
     ink.r += (1. - ink.r) * lift;
     ink.g += (1. - ink.g) * lift;
     ink.b += (1. - ink.b) * lift;

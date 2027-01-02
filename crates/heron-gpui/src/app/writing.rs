@@ -22,7 +22,7 @@ use super::{
     CenterView, EditorTextElement, HeronApp, Status, Tone,
 };
 use crate::app::design::{controls, tokens};
-use crate::app::shell::{rail, rail_heading, rail_item, start_view, toolbar, Workspace};
+use crate::app::shell::{rail, rail_heading, rail_item, toolbar, Workspace};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum WritingField {

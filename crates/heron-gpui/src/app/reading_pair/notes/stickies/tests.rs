@@ -38,6 +38,36 @@ fn selection(app: &HeronApp) -> (TextRange, Option<String>, Option<String>, Opti
 }
 
 #[gpui::test]
+fn escape_on_dirty_sticky_asks_before_discarding_and_keeps_the_draft(cx: &mut TestAppContext) {
+    let fixture = setup_pdf_project(false);
+    let (app, view, _) = paired(cx, &fixture);
+    view.simulate_keystrokes("shift-right");
+    let source = source_point(view);
+    place(view, source);
+    view.simulate_input("还没保存的想法");
+    view.simulate_keystrokes("escape");
+    app.read_with(&*view, |app, _| {
+        let edit = app
+            .canvas
+            .note_edit
+            .as_ref()
+            .expect("first Escape keeps the dirty sticky open");
+        assert_eq!(edit.text, "还没保存的想法");
+        assert!(edit.confirm_cancel);
+        assert!(app.status.message.contains("还没有保存"));
+        assert!(app.session.as_ref().unwrap().stickies().is_empty());
+    });
+    view.simulate_keystrokes("escape");
+    app.read_with(&*view, |app, _| {
+        assert!(app.canvas.note_edit.is_none());
+        assert!(app.session.as_ref().unwrap().stickies().is_empty());
+    });
+    app.update_in(view, |app, _, _| {
+        app.session.take().unwrap().close().unwrap();
+    });
+}
+
+#[gpui::test]
 fn sticky_crosses_panes_with_one_identity_and_independent_history(cx: &mut TestAppContext) {
     let fixture = setup_pdf_project(false);
     let (app, view, paper) = paired(cx, &fixture);

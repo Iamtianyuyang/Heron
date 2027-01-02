@@ -329,14 +329,14 @@ impl HeronApp {
                 row.child(
                     div()
                         .flex_none()
-                        .min_w(px(12.))
+                        .min_w(px(26.))
                         .text_right()
                         .text_size(px(tokens::CAPTION))
                         .text_color(rgb(MUTED))
                         .child(if count == 0 {
                             "—".into()
                         } else {
-                            count.to_string()
+                            format!("{count} 处")
                         }),
                 )
             });

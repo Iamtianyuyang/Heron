@@ -355,6 +355,17 @@ impl HeronApp {
                 )
             })
             .unwrap_or_else(|| "通用".to_string());
+        // 索引还在进行时不能同时说“0 个声明”和“暂不生成结构树”。
+        let count_label = if provider == OutlineProvider::Loading {
+            "索引中…".to_string()
+        } else {
+            format!("{symbol_count} 个声明")
+        };
+        let language_label = if provider == OutlineProvider::Loading {
+            "项目索引".to_string()
+        } else {
+            language_label
+        };
         let file_name = source_path
             .as_deref()
             .and_then(|path| path.rsplit(['/', '\\']).next())
@@ -441,7 +452,7 @@ impl HeronApp {
                                 .font_family(code_font())
                                 .text_size(px(tokens::CAPTION))
                                 .text_color(rgb(MUTED))
-                                .child(format!("{language_label} · {symbol_count} 个声明")),
+                                .child(format!("{language_label} · {count_label}")),
                         ),
                 )
                 .child(
@@ -513,26 +524,7 @@ impl HeronApp {
 
         if report.symbols.is_empty() {
             let plain = report.language == CodeSymbolLanguage::Plain;
-            let title = if provider != OutlineProvider::Memory && plain {
-                "这个文件类型暂不生成结构树"
-            } else {
-                "没有找到函数或类声明"
-            };
-            let detail = if provider != OutlineProvider::Memory && plain {
-                match provider {
-                    OutlineProvider::Loading => {
-                        "项目索引就绪后，这里将显示代码结构。"
-                    }
-                    OutlineProvider::Unavailable | OutlineProvider::Error => {
-                        "此文件需要 codebase-memory-mcp。请检查安装或将鼠标悬停在索引状态上查看详情。"
-                    }
-                    _ => "支持 Python、TypeScript / JavaScript、Rust 和 Go。文件仍可正常查看。",
-                }
-            } else if provider == OutlineProvider::Memory {
-                "codebase-memory-mcp 已索引该文件，可能只有数据、类型别名或很短的脚本。"
-            } else {
-                "文件可能只有数据、类型别名或很短的脚本。"
-            };
+            let (title, detail) = outline_empty_copy(provider, plain);
             panel = panel.child(outline_empty_state("outline-empty", title, Some(detail)));
         } else if self.code_outline.visible_symbols.is_empty() {
             let title = format!("没有匹配“{}”的声明", self.code_outline.filter.trim());
@@ -743,5 +735,52 @@ impl HeronApp {
         }
         let _ = source_path;
         panel.into_any_element()
+    }
+}
+
+fn outline_empty_copy(provider: OutlineProvider, plain: bool) -> (&'static str, &'static str) {
+    if provider == OutlineProvider::Loading {
+        return (
+            "正在索引项目…",
+            "索引完成后在这里显示代码结构；现在可以直接查看文件。",
+        );
+    }
+    if provider != OutlineProvider::Memory && plain {
+        return match provider {
+            OutlineProvider::Unavailable | OutlineProvider::Error => (
+                "这个文件类型暂不生成结构树",
+                "此文件需要 codebase-memory-mcp。请检查安装或将鼠标悬停在索引状态上查看详情。",
+            ),
+            _ => (
+                "这个文件类型暂不生成结构树",
+                "支持 Python、TypeScript / JavaScript、Rust 和 Go。文件仍可正常查看。",
+            ),
+        };
+    }
+    if provider == OutlineProvider::Memory {
+        (
+            "没有找到函数或类声明",
+            "codebase-memory-mcp 已索引该文件，可能只有数据、类型别名或很短的脚本。",
+        )
+    } else {
+        (
+            "没有找到函数或类声明",
+            "文件可能只有数据、类型别名或很短的脚本。",
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn loading_never_claims_the_file_type_is_unsupported() {
+        let (title, detail) = outline_empty_copy(OutlineProvider::Loading, true);
+        assert_eq!(title, "正在索引项目…");
+        assert!(detail.contains("索引完成后"));
+        assert!(!title.contains("暂不生成"));
+        let (title, _) = outline_empty_copy(OutlineProvider::Unavailable, true);
+        assert_eq!(title, "这个文件类型暂不生成结构树");
     }
 }

@@ -160,6 +160,10 @@ impl HeronApp {
             window.focus(&self.root_focus, cx);
         } else if self.editing && self.editor.is_some() {
             self.focus_writing_editor(window, cx);
+        } else if self.writing_ui.document.is_none() {
+            // 空白写作页没有正文可编辑：把输入焦点放在新建标题上，用户直接
+            // 打字就能看到，而不是把按键丢给没有焦点的画布。
+            self.focus_writing_field(WritingField::NewTitle, window, cx);
         } else {
             window.focus(&self.root_focus, cx);
         }

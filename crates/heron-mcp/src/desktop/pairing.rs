@@ -15,13 +15,17 @@ impl DesktopPairing {
         &self.address
     }
 
+    pub fn offer_expires(&self) -> u64 {
+        self.offer_expires
+    }
+
     pub fn connect(self) -> Result<DesktopChannel, String> {
         self.connect_at(now_ms())
     }
 
     pub fn connect_at(self, now: u64) -> Result<DesktopChannel, String> {
         let offer = self.read_offer()?;
-        validate_offer_body(&offer, &self.spki, &self.receipt, &self.address, now)?;
+        let _ = validate_offer_body(&offer, &self.spki, &self.receipt, &self.address, now)?;
         let exchange = ExchangeKeyPair::generate()?;
         let keys = exchange
             .agree(&self.receipt.exchange, &self.address)

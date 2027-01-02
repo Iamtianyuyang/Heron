@@ -181,26 +181,13 @@ fn register_layer_events(
             .borrow()
             .unwrap_or(page)
     };
-    let on_bar = |app: &HeronApp, position: Point<Pixels>| {
-        app.pdf_annotations
-            .bar_bounds
-            .borrow()
-            .as_ref()
-            .is_some_and(|rect| rect.contains(&position))
-    };
     {
         let entity = entity.clone();
         window.on_mouse_event(move |event: &gpui::MouseDownEvent, phase, window, cx| {
             if !phase.capture() || !visible_page(entity.read(cx)).contains(&event.position) {
                 return;
             }
-            let blocked = {
-                let app = entity.read(cx);
-                app.editing_paper_note()
-                    || app.sticky_hit_needed()
-                    || app.sidebar_context_menu_open()
-                    || on_bar(app, event.position)
-            };
+            let blocked = entity.read(cx).annotation_press_blocked(event.position);
             if blocked {
                 return;
             }
@@ -408,6 +395,14 @@ fn register_layer_events(
                             window,
                             cx,
                         );
+                        // 高亮是一次性动作：划完一段就退出，避免下一次拖选文字
+                        // 又被当成高亮，挡住“选原文建关联”的主流程。
+                        app.pdf_annotations.tool = None;
+                        app.pdf_annotations.one_shot_notice = true;
+                        app.status = Status {
+                            tone: Tone::Info,
+                            message: "已划高亮。需要继续划重点时再启用“高亮”。".into(),
+                        };
                     }
                 }
                 cx.notify();

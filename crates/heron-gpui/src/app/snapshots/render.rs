@@ -317,7 +317,7 @@ impl HeronApp {
                             .text_size(px(tokens::BODY))
                             .text_color(rgb(tokens::TEXT))
                             .child(format!(
-                                "{} 个区域　{} 处关联　{} 条 PDF 标注　{} 张便签",
+                                "{} 个原文块　{} 处关联　{} 条 PDF 标注　{} 张便签",
                                 records.regions,
                                 records.links,
                                 records.annotations,
