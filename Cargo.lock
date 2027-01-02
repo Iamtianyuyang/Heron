@@ -2971,7 +2971,7 @@ dependencies = [
 name = "heron-mcp"
 version = "0.0.66"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "heron-domain",
  "heron-exec",
  "heron-pdf",
